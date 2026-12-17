@@ -4,7 +4,7 @@
 
 [![OpenRouter](https://img.shields.io/badge/OpenRouter-API-00D9FF?style=for-the-badge)](https://openrouter.ai)
 [![Node.js](https://img.shields.io/badge/Node.js-18+-339933?style=for-the-badge&logo=node.js)](https://nodejs.org)
-[![License](https://img.shields.io/badge/License-MIT-FF006E?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT--NC-FF006E?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL-333)](https://github.com/Eplisium/openagent)
 
 ---
@@ -673,7 +673,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code style, and PR
 
 ## 📄 License
 
-MIT License - Feel free to use in your projects!
+MIT Non-Commercial (MIT-NC). Free for personal, educational, open-source and non-profit use; commercial use is not permitted. See [LICENSE](LICENSE).
 
 ---
 
