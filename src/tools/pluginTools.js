@@ -9,26 +9,33 @@ import path from 'path';
 /**
  * Create plugin tools for the agent
  * @param {Object} options - Tool options
- * @param {string} [options.pluginsDir] - Directory containing plugins
+ * @param {PluginManager} [options.manager] - Manager to operate on (AgentSession passes its own)
+ * @param {string} [options.pluginsDir] - Directory containing plugins (when no manager is given)
+ * @param {Object} [options.toolRegistry] - Registry plugin tools register into (when no manager is given)
  * @param {boolean} [options.verbose=true] - Enable verbose logging
  * @returns {Array<Object>} Array of plugin tools
  */
 export function createPluginTools(options = {}) {
-  const pluginsDir = options.pluginsDir || path.join(process.cwd(), 'plugins');
-  const manager = new PluginManager({
-    pluginsDir,
+  const manager = options.manager || new PluginManager({
+    pluginsDir: options.pluginsDir || path.join(process.cwd(), 'plugins'),
+    toolRegistry: options.toolRegistry,
     verbose: options.verbose,
   });
+  const pluginDirs = manager.pluginDirs || [manager.pluginsDir];
+  const infoOf = (plugin, name) => (typeof plugin.getInfo === 'function'
+    ? plugin.getInfo()
+    : manager.listPlugins().find(p => p.name === name));
 
   return [
     {
       name: 'plugin_list',
       description: 'List all installed/loaded plugins',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {},
       },
-      handler: async () => {
+      execute: async () => {
         try {
           const plugins = manager.listPlugins();
           return {
@@ -47,6 +54,7 @@ export function createPluginTools(options = {}) {
     {
       name: 'plugin_info',
       description: 'Get detailed information about a specific plugin',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {
@@ -57,7 +65,7 @@ export function createPluginTools(options = {}) {
         },
         required: ['name'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         try {
           const plugin = manager.getPlugin(params.name);
           if (!plugin) {
@@ -79,7 +87,7 @@ export function createPluginTools(options = {}) {
           return {
             success: true,
             loaded: true,
-            info: plugin.getInfo(),
+            info: infoOf(plugin, params.name),
           };
         } catch (error) {
           return {
@@ -92,6 +100,7 @@ export function createPluginTools(options = {}) {
     {
       name: 'plugin_reload',
       description: 'Hot-reload a plugin (unload and reload)',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {
@@ -102,7 +111,7 @@ export function createPluginTools(options = {}) {
         },
         required: ['name'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         try {
           const result = await manager.reloadPlugin(params.name);
           return {
@@ -122,6 +131,7 @@ export function createPluginTools(options = {}) {
     {
       name: 'plugin_load',
       description: 'Load a specific plugin',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {
@@ -132,7 +142,7 @@ export function createPluginTools(options = {}) {
         },
         required: ['name'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         try {
           // Discover plugins first
           const discovered = await manager.discoverPlugins();
@@ -141,7 +151,7 @@ export function createPluginTools(options = {}) {
           if (!info) {
             return {
               success: false,
-              error: `Plugin "${params.name}" not found in ${pluginsDir}`,
+              error: `Plugin "${params.name}" not found in ${pluginDirs.join(', ')}`,
             };
           }
 
@@ -149,7 +159,7 @@ export function createPluginTools(options = {}) {
           return {
             success: true,
             message: `Plugin "${params.name}" loaded successfully`,
-            info: plugin.getInfo(),
+            info: infoOf(plugin, params.name),
           };
         } catch (error) {
           return {
@@ -162,6 +172,7 @@ export function createPluginTools(options = {}) {
     {
       name: 'plugin_unload',
       description: 'Unload a specific plugin',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {
@@ -172,7 +183,7 @@ export function createPluginTools(options = {}) {
         },
         required: ['name'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         try {
           const result = await manager.unloadPlugin(params.name);
           return {
@@ -191,19 +202,20 @@ export function createPluginTools(options = {}) {
     },
     {
       name: 'plugin_discover',
-      description: 'Discover available plugins in the plugins directory',
+      description: 'Discover available plugins in the plugin directories',
+      category: 'plugin',
       parameters: {
         type: 'object',
         properties: {},
       },
-      handler: async () => {
+      execute: async () => {
         try {
           const plugins = await manager.discoverPlugins();
           return {
             success: true,
             plugins,
             count: plugins.length,
-            pluginsDir,
+            pluginDirs,
           };
         } catch (error) {
           return {

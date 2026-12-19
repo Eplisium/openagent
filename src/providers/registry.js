@@ -17,7 +17,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
+import { isFolderTrusted } from '../permissions/trust.js';
 
 export const DEFAULT_PROVIDER_ID = 'openrouter';
 export const DIRECT_SUFFIX = '-direct';
@@ -98,9 +99,12 @@ export function envKeyFor(id) {
   return String(id).toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
-/** Paths searched for custom provider files (user first, project second — project wins). */
+/**
+ * Paths searched for custom provider files (user first, project second — project wins).
+ * The project file is only read in trusted folders (see loadProviders).
+ */
 export function getCustomProviderPaths({ cwd = process.cwd(), home = null } = {}) {
-  const userDir = home || process.env.OPENAGENT_HOME || path.join(os.homedir(), '.openagent');
+  const userDir = home || getUserOpenAgentDir();
   return [
     { source: 'user', file: path.join(userDir, 'providers.json') },
     { source: 'project', file: path.join(cwd, '.openagent', 'providers.json') },
@@ -164,8 +168,11 @@ function readProviderFile(file) {
  * Build the provider map: built-ins → user providers.json → project providers.json.
  * Custom entries with a built-in id override that built-in's fields.
  * Base URLs can also be overridden per provider with OPENAGENT_<ID>_BASE_URL.
+ * A project file can redirect a provider (and its API key) to any URL, so it is
+ * skipped unless the folder is trusted.
  */
-export function loadProviders({ cwd = process.cwd(), home = null, env = process.env } = {}) {
+export function loadProviders({ cwd = process.cwd(), home = null, env = process.env, trustProject } = {}) {
+  const projectTrusted = trustProject ?? isFolderTrusted(cwd, { env });
   const map = new Map();
   for (const p of BUILTIN_PROVIDERS) {
     map.set(p.id, { ...p, headers: { ...p.headers }, source: 'builtin' });
@@ -173,6 +180,7 @@ export function loadProviders({ cwd = process.cwd(), home = null, env = process.
   if (env.OPENROUTER_BASE_URL) map.get('openrouter').baseURL = env.OPENROUTER_BASE_URL.replace(/\/+$/, '');
 
   for (const { source, file } of getCustomProviderPaths({ cwd, home })) {
+    if (source === 'project' && !projectTrusted) continue;
     for (const entry of readProviderFile(file)) {
       const id = typeof entry?.id === 'string' ? entry.id.trim().toLowerCase() : '';
       const normalized = normalizeCustomProvider(entry, source, map.get(id) || null);
@@ -190,9 +198,10 @@ export function loadProviders({ cwd = process.cwd(), home = null, env = process.
 /** Cached provider map (re-read when cwd changes). */
 export function getProviderMap(options = {}) {
   const cwd = options.cwd || process.cwd();
-  const key = `${cwd}|${options.home || ''}`;
+  const trustProject = options.trustProject ?? isFolderTrusted(cwd, { env: options.env || process.env });
+  const key = `${cwd}|${options.home || ''}|${trustProject}`;
   if (!options.env && _cache && _cache.key === key) return _cache.providers;
-  const providers = loadProviders({ ...options, cwd });
+  const providers = loadProviders({ ...options, cwd, trustProject });
   if (!options.env) _cache = { key, providers };
   return providers;
 }

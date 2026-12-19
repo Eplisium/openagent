@@ -30,9 +30,10 @@
 
 import fs from '../utils/fs-compat.js';
 import path from 'path';
-import os from 'os';
 import { spawn } from 'child_process';
 import chalk from '../utils/chalk-compat.js';
+import { getUserSettingsPath } from '../permissions/settings.js';
+import { isProjectScopedPath } from '../permissions/trust.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -160,6 +161,7 @@ export class HookManager {
    * @param {string|null} [options.projectSettingsPath] - null disables <workingDir>/.openagent/settings.json
    * @param {string|null} [options.userSettingsPath] - null disables ~/.openagent/settings.json
    * @param {object} [options.settingsHooks] - inline Claude-style hooks config (merged with files)
+   * @param {boolean} [options.projectTrusted=true] - false skips hooks defined inside the project folder
    * @param {string} [options.sessionId]
    * @param {boolean} [options.verbose]
    */
@@ -174,8 +176,11 @@ export class HookManager {
       : (options.projectSettingsPath || path.join(this.workingDir, '.openagent', 'settings.json'));
     this.userSettingsPath = options.userSettingsPath === null
       ? null
-      : (options.userSettingsPath || path.join(os.homedir(), '.openagent', 'settings.json'));
+      : (options.userSettingsPath || getUserSettingsPath());
     this.inlineSettingsHooks = options.settingsHooks || null;
+    this.projectTrusted = options.projectTrusted !== false;
+    /** Hook files skipped because the project folder is not trusted. */
+    this.skippedUntrusted = [];
 
     /** Legacy hooks.json entries: { matcher, command, blocking, timeout(ms) } */
     this.hooks = emptyHookMap();
@@ -198,8 +203,13 @@ export class HookManager {
     this.hooks = emptyHookMap();
     this.settingsHooks = emptyHookMap();
     this.loadErrors = [];
+    this.skippedUntrusted = [];
+    // Hook commands from an untrusted project would run outside the permission system.
+    const blocked = (file) => !this.projectTrusted && isProjectScopedPath(file, this.workingDir);
 
-    if (await fs.pathExists(this.hooksFile)) {
+    if (blocked(this.hooksFile)) {
+      if (await fs.pathExists(this.hooksFile)) this.skippedUntrusted.push(this.hooksFile);
+    } else if (await fs.pathExists(this.hooksFile)) {
       try {
         const config = await fs.readJson(this.hooksFile);
         for (const [type, hooks] of Object.entries(config.hooks || {})) {
@@ -215,8 +225,15 @@ export class HookManager {
 
     const sources = [];
     if (this.inlineSettingsHooks) sources.push({ hooks: this.inlineSettingsHooks, source: 'inline' });
+    const userFile = this.userSettingsPath && path.resolve(this.userSettingsPath);
     for (const [file, label] of [[this.projectSettingsPath, 'project'], [this.userSettingsPath, 'user']]) {
       if (!file || !await fs.pathExists(file)) continue;
+      // Running from the home folder: the project file is the user file, load it once.
+      if (label === 'project' && path.resolve(file) === userFile) continue;
+      if (label === 'project' && blocked(file)) {
+        this.skippedUntrusted.push(file);
+        continue;
+      }
       try {
         const text = await fs.readFile(file, 'utf-8');
         const data = text.trim() ? JSON.parse(text) : {};

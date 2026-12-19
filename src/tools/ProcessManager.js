@@ -27,13 +27,13 @@ export class ProcessManager {
   add(label, procData) {
     this.processes[label] = { ...procData, running: true, exitCode: null, signal: null, error: null };
     
-    // Register exit handler on first process add
+    // Register exit handler on first process add. No uncaughtException /
+    // unhandledRejection listeners here: attaching one suppresses Node's default
+    // crash, so a stray error anywhere would kill every background process and
+    // then keep running. The 'exit' hook still cleans up on any real exit.
     if (this.cleanupOnExit && !this._exitHandlerRegistered) {
       this._exitHandlerRegistered = true;
       process.on('exit', () => this.killAll());
-      // Also handle uncaught exceptions to clean up
-      process.on('uncaughtException', () => this.killAll());
-      process.on('unhandledRejection', () => this.killAll());
     }
   }
 

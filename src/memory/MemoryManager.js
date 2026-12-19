@@ -12,7 +12,7 @@
 
 import fs from '../utils/fs-compat.js';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -36,7 +36,7 @@ export class MemoryManager {
   constructor(options = {}) {
     this.workingDir = path.resolve(options.workingDir || process.cwd());
     this.openAgentDir = options.openAgentDir || path.join(this.workingDir, '.openagent');
-    this.globalMemoryDir = options.globalMemoryDir || path.join(os.homedir(), '.openagent');
+    this.globalMemoryDir = options.globalMemoryDir || getUserOpenAgentDir();
     this.verbose = options.verbose !== false;
     
     // Memory file paths

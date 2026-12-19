@@ -9,7 +9,7 @@
 
 import { createHash } from 'crypto';
 import { readFile, writeFile, mkdir, readdir, stat, unlink } from 'fs/promises';
-import { join } from 'path';
+import { join, resolve } from 'path';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -32,7 +32,10 @@ function hashKey(key) {
 
 async function getDiskDir(baseDir) {
   if (diskDir) return diskDir;
-  diskDir = join(baseDir, DISK_DIR_NAME);
+  // OPENAGENT_HOME relocates OpenAgent state (sessions, workspaces, caches) out of the project.
+  diskDir = process.env.OPENAGENT_HOME
+    ? join(resolve(process.env.OPENAGENT_HOME), 'search-cache')
+    : join(baseDir, DISK_DIR_NAME);
   try {
     await mkdir(diskDir, { recursive: true });
   } catch {

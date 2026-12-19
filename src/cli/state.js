@@ -4,7 +4,7 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
@@ -14,7 +14,7 @@ const { version: VERSION } = require('../../package.json');
 // 🏠 Local State Management
 // ═══════════════════════════════════════════════════════════════════
 
-export const STATE_DIR = path.join(os.homedir(), '.openagent');
+export const STATE_DIR = getUserOpenAgentDir();
 export const STATE_FILE = path.join(STATE_DIR, 'state.json');
 
 export const DEFAULT_STATE = {

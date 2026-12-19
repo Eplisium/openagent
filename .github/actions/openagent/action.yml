@@ -36,10 +36,12 @@ inputs:
     description: 'Directory to run the agent in.'
     required: false
     default: '.'
-  openagent-version:
-    description: 'npm version/tag of openagent to run via npx.'
+  trust-project:
+    description: >-
+      "true" applies the repository's .openagent config (allow rules, default mode, hooks,
+      providers.json, plugins). Leave "false" for untrusted code such as pull requests from forks.
     required: false
-    default: 'latest'
+    default: 'false'
   node-version:
     description: 'Node.js version (>= 22).'
     required: false
@@ -70,21 +72,30 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
+    # Runs the OpenAgent code at the action's own ref (pin it with @<tag or sha>), not
+    # whatever an npm package called "openagent" happens to contain.
+    - name: Install OpenAgent
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.."
+        npm ci --omit=dev --no-audit --no-fund
+
     - name: Run OpenAgent
       id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         OPENROUTER_API_KEY: ${{ inputs.openrouter-api-key }}
+        OPENAGENT_TRUST_PROJECT: ${{ inputs.trust-project }}
         OA_PROMPT: ${{ inputs.prompt }}
         OA_MODEL: ${{ inputs.model }}
         OA_PERMISSION_MODE: ${{ inputs.permission-mode }}
         OA_ALLOWED_TOOLS: ${{ inputs.allowed-tools }}
         OA_DISALLOWED_TOOLS: ${{ inputs.disallowed-tools }}
         OA_MAX_TURNS: ${{ inputs.max-turns }}
-        OA_VERSION: ${{ inputs.openagent-version }}
       run: |
         set -uo pipefail
+        oa_cli="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)/src/cli.js"
         args=(-p "$OA_PROMPT" --output-format json --permission-mode "$OA_PERMISSION_MODE")
         [ -n "$OA_MODEL" ] && args+=(--model "$OA_MODEL")
         [ -n "$OA_ALLOWED_TOOLS" ] && args+=(--allowed-tools "$OA_ALLOWED_TOOLS")
@@ -92,7 +103,7 @@ runs:
         [ -n "$OA_MAX_TURNS" ] && args+=(--max-turns "$OA_MAX_TURNS")
 
         json_path="${RUNNER_TEMP:-/tmp}/openagent-result.json"
-        npx --yes "openagent@${OA_VERSION}" "${args[@]}" < /dev/null > "$json_path"
+        node "$oa_cli" "${args[@]}" < /dev/null > "$json_path"
         status=$?
 
         node -e '

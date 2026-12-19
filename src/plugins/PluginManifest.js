@@ -80,9 +80,12 @@ export function validateManifest(manifest) {
     if (typeof manifest.hooks !== 'object') {
       errors.push('Field "hooks" must be an object');
     } else {
+      // plugin.json names plugin methods ("onAgentStart": "onAgentStart"); code may pass functions.
+      const isHandler = (h) => typeof h === 'function' || (typeof h === 'string' && h.trim() !== '');
       for (const [hookName, handler] of Object.entries(manifest.hooks)) {
-        if (typeof handler !== 'function' && !Array.isArray(handler)) {
-          errors.push(`Field "hooks.${hookName}" must be a function or array of functions`);
+        const valid = Array.isArray(handler) ? handler.length > 0 && handler.every(isHandler) : isHandler(handler);
+        if (!valid) {
+          errors.push(`Field "hooks.${hookName}" must be a method name, a function, or an array of them`);
         }
       }
     }

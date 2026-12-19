@@ -264,9 +264,13 @@ export class GroupChat {
   }
 
   isTerminalMessage(content = '') {
-    const text = String(content).toLowerCase();
-    // Only match explicit terminal phrases, not casual use of 'done' or 'complete'
-    return text.includes('[task complete]') || text.includes('[final answer]') || text.includes('TERMINATE');
+    const raw = String(content);
+    const text = raw.toLowerCase();
+    // Only match explicit terminal phrases, not casual use of 'done' or 'complete'.
+    // TERMINATE (the AutoGen convention) is matched on the original text as an
+    // uppercase standalone word, so "terminate the process" or "indeterminate"
+    // does not end the chat.
+    return text.includes('[task complete]') || text.includes('[final answer]') || /\bTERMINATE\b/.test(raw);
   }
 
   getConversationHistory() {

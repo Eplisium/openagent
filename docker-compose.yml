@@ -23,10 +23,12 @@ services:
       - NODE_ENV=production
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
       - GATEWAY_PORT=3000
+      # The container must listen on 0.0.0.0, and the gateway refuses to do that
+      # without a token (clients send "Authorization: Bearer <token>").
       - GATEWAY_HOST=0.0.0.0
       - GATEWAY_MAX_SESSIONS=${GATEWAY_MAX_SESSIONS:-10}
       - GATEWAY_SESSION_TIMEOUT_MS=${GATEWAY_SESSION_TIMEOUT_MS:-1800000}
-      - GATEWAY_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN:-}
+      - GATEWAY_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN:?Set GATEWAY_AUTH_TOKEN to a long random string}
       - GATEWAY_CHANNELS=${GATEWAY_CHANNELS:-http}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - DAILY_BUDGET_USD=${DAILY_BUDGET_USD:-50}

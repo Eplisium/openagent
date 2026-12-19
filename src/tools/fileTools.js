@@ -97,6 +97,20 @@ export function createFileTools(options = {}) {
     return { valid: true };
   }
 
+  // Single-level, in-memory undo for edit_file: per path, the content before and
+  // after its most recent edit. Lives as long as this tool set (one session).
+  const editUndo = new Map();
+  const MAX_UNDO_FILES = 50;
+  const MAX_UNDO_CHARS = 4_000_000;
+
+  function rememberEditForUndo(resolvedPath, before, after) {
+    const key = normalizeForComparison(resolvedPath);
+    editUndo.delete(key); // re-insert so the most recently edited file is newest
+    if (before.length + after.length > MAX_UNDO_CHARS) return;
+    editUndo.set(key, { before, after });
+    if (editUndo.size > MAX_UNDO_FILES) editUndo.delete(editUndo.keys().next().value);
+  }
+
   const readFilesTool = {
     name: 'read_files',
     description: `Read MULTIPLE files at once. Returns all file contents with line numbers. USE THIS instead of calling read_file multiple times — it's ONE tool call for multiple files. ${PATH_PREFIX_NOTE}`,
@@ -285,7 +299,7 @@ export function createFileTools(options = {}) {
 
   const editFileTool = {
     name: 'edit_file',
-    description: `Edit a file by finding and replacing text. Supports: exact match, FUZZY MATCHING (auto-corrects whitespace/indentation differences), line-based editing (startLine/endLine), batch edits, regex, dry-run, and undo. If exact match fails, fuzzy matching kicks in automatically. For complex multi-line edits, consider write_file_blocks or apply_patch. ${PATH_PREFIX_NOTE}`,
+    description: `Edit a file by finding and replacing text. Supports: exact match, FUZZY MATCHING (auto-corrects whitespace/indentation differences), line-based editing (startLine/endLine), batch edits, regex, dry-run, and undo of the last edit. If exact match fails, fuzzy matching kicks in automatically. For complex multi-line edits, use startLine/endLine or an edits batch; for pattern-based changes use search_and_replace; to rewrite a whole file use write_file. ${PATH_PREFIX_NOTE}`,
     category: 'file',
     permission: 'write',
     parameters: {
@@ -337,7 +351,7 @@ export function createFileTools(options = {}) {
         },
         undo: {
           type: 'boolean',
-          description: 'Restore the file from the .bak backup file created by a previous edit (default: false)',
+          description: 'Revert the most recent edit_file change to this file (one level, kept in memory for this session; refused if the file changed since). Other edit parameters are ignored. (default: false)',
         },
         continueOnError: {
           type: 'boolean',
@@ -356,25 +370,25 @@ export function createFileTools(options = {}) {
           return { success: false, error: pathValidation.error };
         }
         
-        const bakPath = resolvedPath + '.bak';
-        // Only create .bak files when explicitly requested via undo or when file is large
-        // (reduces disk I/O — the agent re-reads files before editing anyway)
-        const shouldBackup = undo;
-
-        // --- Undo mode: restore from .bak file ---
+        // --- Undo mode: revert the last edit_file change to this path ---
         if (undo) {
-          if (!await fs.pathExists(bakPath)) {
-            return { success: false, error: `No backup file found: ${bakPath}` };
+          const undoKey = normalizeForComparison(resolvedPath);
+          const previous = editUndo.get(undoKey);
+          if (!previous) {
+            return { success: false, error: `Nothing to undo for ${resolvedPath}: edit_file has not changed it in this session, or its last edit was already undone.` };
           }
-          const backupContent = await fs.readFile(bakPath, 'utf-8');
+          const current = await fs.pathExists(resolvedPath) ? await fs.readFile(resolvedPath, 'utf-8') : null;
+          if (current !== previous.after) {
+            return { success: false, error: `Cannot undo: ${resolvedPath} has changed since the last edit_file call. Re-read the file and edit it directly instead.` };
+          }
           await checkpointCapture(resolvedPath);
-          await fs.writeFile(resolvedPath, backupContent, 'utf-8');
-          await fs.remove(bakPath);
+          await fs.writeFile(resolvedPath, previous.before, 'utf-8');
+          editUndo.delete(undoKey);
           return {
             success: true,
             path: resolvedPath,
             action: 'restored',
-            message: 'File restored from backup',
+            message: 'Reverted the last edit_file change to this file',
           };
         }
 
@@ -446,8 +460,8 @@ export function createFileTools(options = {}) {
             } else {
               hint += `\n\nTIP: Re-read the file with read_file to get the current content, then use the EXACT text from the file.`;
             }
-            hint += `\n\nAlternatively, use write_file_blocks (SEARCH/REPLACE format) or apply_patch for more reliable editing.`;
-            return { content, changed: false, error: hint, suggestion: 'Re-read the file with read_file and use the EXACT text as find, or use startLine/endLine for line-based editing, or try write_file_blocks.' };
+            hint += `\n\nAlternatively, use startLine/endLine for line-based editing, or rewrite the whole file with write_file.`;
+            return { content, changed: false, error: hint, suggestion: 'Re-read the file with read_file and use the EXACT text as find, or use startLine/endLine for line-based editing, or rewrite the file with write_file.' };
           }
         }
 
@@ -522,9 +536,9 @@ export function createFileTools(options = {}) {
             return { success: true, message: 'No changes made', path: resolvedPath };
           }
 
-          if (shouldBackup) await fs.writeFile(bakPath, originalContent, 'utf-8');
           await checkpointCapture(resolvedPath);
           await fs.writeFile(resolvedPath, content, 'utf-8');
+          rememberEditForUndo(resolvedPath, originalContent, content);
 
           return {
             success: true,
@@ -583,10 +597,9 @@ export function createFileTools(options = {}) {
             };
           }
 
-          // Create backup before writing (only when undo mode active)
-          if (shouldBackup) await fs.writeFile(bakPath, originalContent, 'utf-8');
           await checkpointCapture(resolvedPath);
           await fs.writeFile(resolvedPath, content, 'utf-8');
+          rememberEditForUndo(resolvedPath, originalContent, content);
 
           return {
             success: true,
@@ -625,10 +638,9 @@ export function createFileTools(options = {}) {
             return { success: true, message: 'No changes made', path: resolvedPath };
           }
 
-          // Create backup before writing (only when undo mode active)
-          if (shouldBackup) await fs.writeFile(bakPath, originalContent, 'utf-8');
           await checkpointCapture(resolvedPath);
           await fs.writeFile(resolvedPath, content, 'utf-8');
+          rememberEditForUndo(resolvedPath, originalContent, content);
 
           return {
             success: true,

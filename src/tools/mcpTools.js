@@ -18,21 +18,22 @@ import { createServer } from 'http';
 import { randomBytes, createHash } from 'crypto';
 import { readFile, writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
-import { homedir } from 'os';
 import chalk from '../utils/chalk-compat.js';
+import { getUserOpenAgentDir } from '../paths.js';
 
 // ─── Token Storage ───────────────────────────────────────────────────────────
 
-const TOKEN_DIR = join(homedir(), '.openagent', 'mcp-tokens');
+// Resolved per call so OPENAGENT_HOME (e.g. a test sandbox) is always honored.
+const tokenDir = () => join(getUserOpenAgentDir(), 'mcp-tokens');
 
 async function ensureTokenDir() {
-  await mkdir(TOKEN_DIR, { recursive: true });
+  await mkdir(tokenDir(), { recursive: true });
 }
 
 async function saveToken(serverUrl, tokenData) {
   await ensureTokenDir();
   const filename = Buffer.from(serverUrl).toString('base64url');
-  const filepath = join(TOKEN_DIR, `${filename}.json`);
+  const filepath = join(tokenDir(), `${filename}.json`);
   await writeFile(filepath, JSON.stringify({
     ...tokenData,
     saved_at: Date.now(),
@@ -43,7 +44,7 @@ async function saveToken(serverUrl, tokenData) {
 async function loadToken(serverUrl) {
   try {
     const filename = Buffer.from(serverUrl).toString('base64url');
-    const filepath = join(TOKEN_DIR, `${filename}.json`);
+    const filepath = join(tokenDir(), `${filename}.json`);
     const data = JSON.parse(await readFile(filepath, 'utf-8'));
     return data;
   } catch {
@@ -53,11 +54,11 @@ async function loadToken(serverUrl) {
 
 // ─── Server Config Storage ────────────────────────────────────────────────────
 
-const SERVERS_FILE = join(homedir(), '.openagent', 'mcp-servers.json');
+const serversFile = () => join(getUserOpenAgentDir(), 'mcp-servers.json');
 
 async function loadServers() {
   try {
-    const data = await readFile(SERVERS_FILE, 'utf-8');
+    const data = await readFile(serversFile(), 'utf-8');
     return JSON.parse(data);
   } catch {
     return {};
@@ -65,9 +66,8 @@ async function loadServers() {
 }
 
 async function saveServers(servers) {
-  const dir = join(homedir(), '.openagent');
-  await mkdir(dir, { recursive: true });
-  await writeFile(SERVERS_FILE, JSON.stringify(servers, null, 2));
+  await mkdir(getUserOpenAgentDir(), { recursive: true });
+  await writeFile(serversFile(), JSON.stringify(servers, null, 2));
 }
 
 // ─── PKCE Helpers

@@ -103,6 +103,7 @@ export class PermissionEngine {
    * @param {string|null} [options.projectSettingsPath] - null disables project settings
    * @param {string|null} [options.userSettingsPath] - null disables user settings
    * @param {boolean} [options.loadSettings=true]
+   * @param {boolean} [options.projectTrusted=true] - false ignores project allow rules + defaultMode (see trust.js)
    * @param {Function} [options.onApprovalRequest] - async ({toolName,args,reason,rule,permissionClass,mode,suggestedRule,plan}) => 'allow'|'deny'|'always'
    * @param {Function} [options.onNotification] - called with {message, toolName, ...} when approval is requested
    * @param {Function} [options.onModeChange] - (newMode, oldMode) => void
@@ -114,6 +115,7 @@ export class PermissionEngine {
     this.onNotification = typeof options.onNotification === 'function' ? options.onNotification : null;
     this.onModeChange = typeof options.onModeChange === 'function' ? options.onModeChange : null;
     this.guard = options.guard || new ToolGuard();
+    this.projectTrusted = options.projectTrusted !== false;
 
     this.settingsPaths = resolveSettingsPaths({
       workingDir: this.workingDir,
@@ -153,7 +155,7 @@ export class PermissionEngine {
       userSettingsPath: this.settingsPaths.user,
     });
     this.settingsErrors = loaded.errors;
-    this.settingsRules = mergePermissionSettings(loaded);
+    this.settingsRules = mergePermissionSettings(loaded, { trustProject: this.projectTrusted });
     this.loadedSettings = loaded;
     return loaded;
   }

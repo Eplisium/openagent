@@ -99,6 +99,52 @@ function findCompiledForThread(engine, threadId) {
 }
 
 /**
+ * Wait until a running graph pauses at an interrupt point or settles.
+ *
+ * Interrupts are not thrown: CompiledGraph awaits interruptManager.pause(), which
+ * emits 'paused' and leaves the invoke() promise pending until resume() or
+ * abort() is called.
+ *
+ * @param {object} compiled - CompiledGraph running the thread
+ * @param {string} threadId
+ * @param {Promise<object>} run - The pending invoke() promise for the thread
+ * @returns {Promise<{paused: true, node: string|null}|{paused: false, state: object}>}
+ */
+function waitForPauseOrCompletion(compiled, threadId, run) {
+  const manager = compiled.interruptManager;
+  return new Promise((resolve, reject) => {
+    const onPaused = (event) => {
+      if (event?.threadId !== threadId) return;
+      manager.off('paused', onPaused);
+      resolve({ paused: true, node: event.node ?? null });
+    };
+    manager?.on?.('paused', onPaused);
+    run.then(
+      (state) => { manager?.off?.('paused', onPaused); resolve({ paused: false, state }); },
+      (error) => { manager?.off?.('paused', onPaused); reject(error); },
+    );
+    // pause() may already have fired synchronously inside invoke()/resume()
+    if (manager?.isPaused?.(threadId)) {
+      manager.off?.('paused', onPaused);
+      resolve({ paused: true, node: manager.getPendingInfo?.(threadId)?.node ?? null });
+    }
+  });
+}
+
+/** Tool result for a thread that stopped at an interrupt point. */
+function pausedResult(graphName, threadId, node) {
+  return {
+    success: true,
+    paused: true,
+    ...(graphName ? { graphName } : {}),
+    threadId,
+    node,
+    message: `Workflow paused at interrupt point${node ? ` "${node}"` : ''}. ` +
+      'Call graph_resume with this threadId (optionally with humanInput) to continue, or graph_abort to cancel.',
+  };
+}
+
+/**
  * Create graph management tools bound to an AgentSession or CompiledGraph.
  *
  * @param {object} graphEngine - AgentSession (registry mode) or CompiledGraph (single mode)
@@ -108,6 +154,10 @@ export function createGraphTools(graphEngine) {
   if (!graphEngine) {
     throw new Error('createGraphTools: graphEngine is required');
   }
+
+  // Runs started by graph_run that have not settled yet: threadId -> { compiled, run, graphName }.
+  // graph_resume waits on these for the next pause or the final state.
+  const pendingRuns = new Map();
 
   // ─── graph_list_workflows ────────────────────────────────────────
 
@@ -180,27 +230,26 @@ export function createGraphTools(graphEngine) {
           graphEngine.activeGraphs.set(resolvedThreadId, compiled);
         }
 
-        try {
-          const finalState = await compiled.invoke(input, { threadId: resolvedThreadId });
-          return {
-            success: true,
-            graphName: name,
-            threadId: resolvedThreadId,
-            stateSummary: summariseState(finalState),
-            executionLog: finalState?._executionLog ?? [],
-          };
-        } finally {
-          graphEngine.activeGraphs?.delete(resolvedThreadId);
-        }
+        // Keep tracking the run until it settles: a paused run stays pending until
+        // graph_resume / graph_abort, which may happen after this call returns.
+        const run = compiled.invoke(input, { threadId: resolvedThreadId });
+        pendingRuns.set(resolvedThreadId, { compiled, run, graphName: name });
+        const settle = () => {
+          if (pendingRuns.get(resolvedThreadId)?.run === run) pendingRuns.delete(resolvedThreadId);
+          graphEngine.activeGraphs?.delete?.(resolvedThreadId);
+        };
+        run.then(settle, settle);
+
+        const outcome = await waitForPauseOrCompletion(compiled, resolvedThreadId, run);
+        if (outcome.paused) return pausedResult(name, resolvedThreadId, outcome.node);
+        return {
+          success: true,
+          graphName: name,
+          threadId: resolvedThreadId,
+          stateSummary: summariseState(outcome.state),
+          executionLog: outcome.state?._executionLog ?? [],
+        };
       } catch (error) {
-        if (error?.name === 'GraphInterruptError' || error?.isPause) {
-          return {
-            success: true,
-            paused: true,
-            threadId,
-            message: `Workflow paused at interrupt point: ${error.message}`,
-          };
-        }
         return { success: false, error: error.message };
       }
     },
@@ -225,10 +274,11 @@ export function createGraphTools(graphEngine) {
       try {
         if (!threadId) return { success: false, error: 'threadId is required' };
 
-        // Find the right compiled graph
-        let compiled = null;
-        // Check active graphs first
-        if (graphEngine.activeGraphs instanceof Map) {
+        // Find the right compiled graph: runs started by graph_run first
+        const pending = pendingRuns.get(threadId);
+        let compiled = pending?.compiled || null;
+        // Then the session's active graphs
+        if (!compiled && graphEngine.activeGraphs instanceof Map) {
           compiled = graphEngine.activeGraphs.get(threadId);
         }
         // Search registry
@@ -249,12 +299,24 @@ export function createGraphTools(graphEngine) {
           graphEngine.activeGraphs.set(threadId, compiled);
         }
 
-        const result = await compiled.resume(threadId, humanInput ?? null);
+        // resume() only releases the pause; the original invoke() carries on
+        compiled.resume(threadId, humanInput ?? null);
+        if (!pending) {
+          return {
+            success: true,
+            threadId,
+            resumed: true,
+            message: 'Workflow resumed. It was not started by graph_run in this session, so its result is not tracked here; use graph_status to check on it.',
+          };
+        }
+
+        const outcome = await waitForPauseOrCompletion(compiled, threadId, pending.run);
+        if (outcome.paused) return pausedResult(pending.graphName, threadId, outcome.node);
         return {
           success: true,
           threadId,
-          stateSummary: summariseState(result),
-          executionLog: result?._executionLog ?? [],
+          stateSummary: summariseState(outcome.state),
+          executionLog: outcome.state?._executionLog ?? [],
         };
       } catch (error) {
         return { success: false, error: error.message };

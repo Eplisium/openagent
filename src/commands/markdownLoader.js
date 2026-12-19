@@ -28,6 +28,7 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { getUserOpenAgentDir } from '../paths.js';
 
 const MAX_INCLUDE_BYTES = 256 * 1024;
 const MAX_COMMAND_FILES = 500;
@@ -100,8 +101,10 @@ export function parseToolList(value) {
 
 // ─── Source discovery ───────────────────────────────────────────────
 
-function homeDir(options) {
-  return options.homeDir || process.env.OPENAGENT_HOME_DIR || os.homedir();
+/** User-level dir for `kind`: <homeDir>/.openagent/<kind> when a home is given, else $OPENAGENT_HOME|~/.openagent. */
+function userSourceDir(kind, options) {
+  const home = options.homeDir || process.env.OPENAGENT_HOME_DIR;
+  return home ? path.join(home, '.openagent', kind) : path.join(getUserOpenAgentDir(), kind);
 }
 
 /**
@@ -110,9 +113,8 @@ function homeDir(options) {
  */
 export function getSourceDirs(kind, options = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
-  const home = homeDir(options);
   return [
-    { dir: path.join(home, '.openagent', kind), source: 'user' },
+    { dir: userSourceDir(kind, options), source: 'user' },
     { dir: path.join(cwd, '.claude', kind), source: 'project-claude' },
     { dir: path.join(cwd, '.openagent', kind), source: 'project' },
   ];

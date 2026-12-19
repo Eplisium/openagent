@@ -12,7 +12,7 @@
 
 import fs from '../utils/fs-compat.js';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
 // execSync removed — not used
 
@@ -20,10 +20,23 @@ import chalk from '../utils/chalk-compat.js';
 // 📋 Constants
 // ═══════════════════════════════════════════════════════════════════
 
-const DEFAULT_REGISTRY_URL = 'https://registry.openagent.ai/api/v1';
+// No registry is built in: remote operations need the registryUrl option or
+// this environment variable, otherwise they fail with NO_REGISTRY_MESSAGE.
+export const SKILL_REGISTRY_ENV = 'OPENAGENT_SKILL_REGISTRY_URL';
+const NO_REGISTRY_MESSAGE = `No skill registry configured. Set ${SKILL_REGISTRY_ENV} or pass the registryUrl option to search, install or update skills.`;
 const CACHE_FILE = 'registry-cache.json';
 const SKILL_FILE = 'SKILL.md';
 const MANIFEST_FILE = 'skill-manifest.json';
+
+// Skill ids and script names become directory and file names, so each must be
+// one plain path segment: no separators, drive letters or leading dot (so no "..").
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Error message when name is not a safe path segment, otherwise null. */
+function unsafeNameError(kind, name) {
+  if (typeof name === 'string' && SAFE_NAME.test(name)) return null;
+  return `Invalid ${kind} ${JSON.stringify(String(name).slice(0, 80))}: use letters, digits, ".", "_" and "-" only, with no path separators or leading "."`;
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // 🎯 Skill Package Class
@@ -97,9 +110,10 @@ export class SkillPackage {
  */
 export class SkillRegistry {
   constructor(options = {}) {
-    this.registryUrl = options.registryUrl || DEFAULT_REGISTRY_URL;
-    this.cacheDir = options.cacheDir || path.join(os.homedir(), '.openagent', 'cache');
-    this.globalSkillsDir = options.globalSkillsDir || path.join(os.homedir(), '.openagent', 'skills');
+    // null when neither the option nor SKILL_REGISTRY_ENV is set
+    this.registryUrl = String(options.registryUrl || process.env[SKILL_REGISTRY_ENV] || '').trim().replace(/\/+$/, '') || null;
+    this.cacheDir = options.cacheDir || path.join(getUserOpenAgentDir(), 'cache');
+    this.globalSkillsDir = options.globalSkillsDir || path.join(getUserOpenAgentDir(), 'skills');
     this.cacheFile = path.join(this.cacheDir, CACHE_FILE);
     this.verbose = options.verbose !== false;
     
@@ -107,6 +121,19 @@ export class SkillRegistry {
     this._cache = null;
     this._cacheTimestamp = 0;
     this._cacheTTL = options.cacheTTL || 3600000; // 1 hour default
+  }
+
+  /** Whether a registry URL is configured (option or environment variable). */
+  isConfigured() {
+    return Boolean(this.registryUrl);
+  }
+
+  /** Throw a NO_SKILL_REGISTRY error unless a registry is configured. */
+  _requireRegistry() {
+    if (this.registryUrl) return;
+    const error = new Error(NO_REGISTRY_MESSAGE);
+    error.code = 'NO_SKILL_REGISTRY';
+    throw error;
   }
 
   /**
@@ -158,6 +185,7 @@ export class SkillRegistry {
    * Fetch from registry API with error handling
    */
   async fetchFromRegistry(endpoint, options = {}) {
+    this._requireRegistry();
     const url = `${this.registryUrl}${endpoint}`;
     
     try {
@@ -193,6 +221,8 @@ export class SkillRegistry {
    */
   async search(query, options = {}) {
     const { limit = 20, offset = 0, tags = [] } = options;
+    // Fail clearly instead of quietly answering from an old cache
+    this._requireRegistry();
     
     try {
       const params = new URLSearchParams({
@@ -267,8 +297,12 @@ export class SkillRegistry {
    * Get skill details from registry
    */
   async getSkillInfo(skillId) {
+    this._requireRegistry();
+    const invalid = unsafeNameError('skill id', skillId);
+    if (invalid) return { success: false, error: invalid };
+
     try {
-      const data = await this.fetchFromRegistry(`/skills/${skillId}`);
+      const data = await this.fetchFromRegistry(`/skills/${encodeURIComponent(skillId)}`);
       return {
         success: true,
         skill: SkillPackage.fromRegistry(data),
@@ -296,6 +330,9 @@ export class SkillRegistry {
    */
   async install(skillId, options = {}) {
     const { version = 'latest', force = false } = options;
+    const invalid = unsafeNameError('skill id', skillId);
+    if (invalid) return { success: false, error: invalid };
+    if (!this.registryUrl) return { success: false, error: NO_REGISTRY_MESSAGE };
     
     const installDir = path.join(this.globalSkillsDir, skillId);
     
@@ -317,8 +354,16 @@ export class SkillRegistry {
     
     try {
       // Download skill package
-      const versionParam = version === 'latest' ? '' : `?version=${version}`;
-      const data = await this.fetchFromRegistry(`/skills/${skillId}/download${versionParam}`);
+      const versionParam = version === 'latest' ? '' : `?version=${encodeURIComponent(version)}`;
+      const data = await this.fetchFromRegistry(`/skills/${encodeURIComponent(skillId)}/download${versionParam}`);
+
+      // Script names become file names: check them all before anything is written
+      const scripts = Object.entries(data.scripts || {});
+      for (const [name, content] of scripts) {
+        const bad = unsafeNameError('script name', name);
+        if (bad) throw new Error(bad);
+        if (typeof content !== 'string') throw new Error(`Script ${name} has no text content`);
+      }
       
       // Resolve dependencies
       if (data.dependencies?.length > 0) {
@@ -335,13 +380,11 @@ export class SkillRegistry {
       }
       
       // Write scripts
-      if (data.scripts) {
-        for (const [name, content] of Object.entries(data.scripts)) {
-          const scriptPath = path.join(installDir, 'scripts', name);
-          await fs.writeFile(scriptPath, content, 'utf-8');
-          // Make executable
-          await fs.chmod(scriptPath, 0o755);
-        }
+      for (const [name, content] of scripts) {
+        const scriptPath = path.join(installDir, 'scripts', name);
+        await fs.writeFile(scriptPath, content, 'utf-8');
+        // Make executable
+        await fs.chmod(scriptPath, 0o755);
       }
       
       // Write manifest
@@ -386,8 +429,13 @@ export class SkillRegistry {
     const results = [];
     
     for (const dep of dependencies) {
-      const depId = typeof dep === 'string' ? dep : dep.name;
-      const depVersion = typeof dep === 'string' ? 'latest' : (dep.version || 'latest');
+      const depId = typeof dep === 'string' ? dep : dep?.name;
+      const depVersion = typeof dep === 'string' ? 'latest' : (dep?.version || 'latest');
+      const invalid = unsafeNameError('dependency id', depId);
+      if (invalid) {
+        results.push({ skillId: String(depId), status: 'failed', error: invalid });
+        continue;
+      }
       
       // Skip if already installed
       const depDir = path.join(this.globalSkillsDir, depId);
@@ -407,6 +455,8 @@ export class SkillRegistry {
    * Uninstall a skill
    */
   async uninstall(skillId) {
+    const invalid = unsafeNameError('skill id', skillId);
+    if (invalid) return { success: false, error: invalid };
     const skillDir = path.join(this.globalSkillsDir, skillId);
     
     if (!await fs.pathExists(skillDir)) {
@@ -440,6 +490,7 @@ export class SkillRegistry {
    * Check for updates for all installed skills
    */
   async checkForUpdates() {
+    if (!this.registryUrl) return { success: false, error: NO_REGISTRY_MESSAGE, updates: [] };
     const updates = [];
     
     if (!await fs.pathExists(this.globalSkillsDir)) {
@@ -483,7 +534,8 @@ export class SkillRegistry {
       return this.install(skillId, { force: true });
     }
     
-    const { updates } = await this.checkForUpdates();
+    const { success, error, updates } = await this.checkForUpdates();
+    if (success === false) return { success: false, error, updated: 0, failed: 0, results: [] };
     const results = [];
     
     for (const update of updates) {

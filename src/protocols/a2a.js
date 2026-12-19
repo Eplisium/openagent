@@ -293,6 +293,8 @@ export class A2AClient extends EventEmitter {
 export class A2AAgent extends EventEmitter {
   /**
    * @param {object} options - Agent options
+   * @param {(task: Task) => Promise<{state: string, message?: object, artifacts?: object[]}>} [options.taskHandler]
+   *   Processes incoming tasks. Without one, every task is answered as failed.
    */
   constructor(options = {}) {
     super();
@@ -304,15 +306,16 @@ export class A2AAgent extends EventEmitter {
   }
 
   /**
-   * Default task handler - override for custom logic
+   * Fallback when no taskHandler is configured (subclasses may override).
+   * Nothing has processed the task, so report it as failed instead of done.
    */
   async defaultTaskHandler(task) {
-    console.log(chalk.blue(`[A2A] Received task: ${task.id}`));
+    console.warn(chalk.yellow(`[A2A] No task handler configured; task ${task.id} was not processed`));
     return {
-      state: TaskState.COMPLETED,
+      state: TaskState.FAILED,
       message: {
         role: 'agent',
-        parts: [{ type: 'text', text: `Task ${task.id} processed successfully` }],
+        parts: [{ type: 'text', text: `No task handler is configured on this A2A agent, so task ${task.id} was not processed.` }],
       },
     };
   }

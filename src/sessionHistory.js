@@ -10,11 +10,10 @@
 
 import fs from './utils/fs-compat.js';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from './paths.js';
 
 const MAX_HISTORY_FILES = 50;
 const MAX_RESULTS = 20;
-const OPENAGENT_HOME = path.join(os.homedir(), '.openagent');
 
 // ── SQLite backend (lazy-loaded) ──
 let _sqliteAvailable = null;
@@ -25,7 +24,7 @@ async function _getDB() {
   
   try {
     const Database = (await import('better-sqlite3')).default;
-    const dbPath = path.join(OPENAGENT_HOME, 'openagent.db');
+    const dbPath = path.join(getUserOpenAgentDir(), 'openagent.db');
     
     // Ensure directory exists
     const dir = path.dirname(dbPath);
@@ -122,7 +121,7 @@ function _estimateTokens(text) {
 
 export class SessionHistory {
   constructor(options = {}) {
-    this.historyDir = options.historyDir || path.join(OPENAGENT_HOME, 'history');
+    this.historyDir = options.historyDir || path.join(getUserOpenAgentDir(), 'history');
     this.currentSessionId = options.sessionId || new Date().toISOString().replace(/[:.]/g, '-');
     this.buffer = [];
     this._flushed = false;

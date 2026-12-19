@@ -9,6 +9,7 @@ import { SkillRegistry } from '../skills/SkillRegistry.js';
 import { EnhancedSkillParser } from '../skills/EnhancedSkillParser.js';
 import path from 'path';
 import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import fs from '../utils/fs-compat.js';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -317,7 +318,7 @@ export class SkillsCLI {
       process.exit(1);
     }
     
-    const skillDir = path.join(os.homedir(), '.openagent', 'skills', name);
+    const skillDir = path.join(getUserOpenAgentDir(), 'skills', name);
     
     // Check if exists
     if (await fs.pathExists(skillDir) && !force) {

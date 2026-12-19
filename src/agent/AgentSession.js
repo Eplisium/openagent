@@ -39,6 +39,10 @@ import { createGraphTools } from '../tools/graphTools.js';
 // AutoGenBridge owns its tool schemas (registerTools) and its tools must be listed
 // synchronously (startup tool count, /tools). Kept static to preserve that behavior.
 import { AutoGenBridge } from '../autogen/AutoGenBridge.js';
+import { PluginManager } from '../plugins/PluginManager.js';
+import { createPluginTools } from '../tools/pluginTools.js';
+import { isFolderTrusted } from '../permissions/trust.js';
+import { getUserOpenAgentDir } from '../paths.js';
 import { fileURLToPath } from 'url';
 
 // ── Lazy-loaded subsystems (not needed until a workflow or task actually runs) ──
@@ -128,6 +132,11 @@ export class AgentSession {
       verbose: options.verbose !== false,
     });
     this.saveDir = options.saveDir || this.workspaceManager.sessionsDir;
+    // Project config that runs code or widens permissions (settings allow rules,
+    // defaultMode, hooks, providers.json, plugins) only applies in trusted folders.
+    this.projectTrusted = typeof options.projectTrusted === 'boolean'
+      ? options.projectTrusted
+      : isFolderTrusted(this.workingDir);
     this.model = options.model;
     this.activeWorkspace = options.activeWorkspace || null;
     this.checkpoints = [];
@@ -236,6 +245,7 @@ export class AgentSession {
       workingDir: this.workingDir,
       openAgentDir: this.workspaceManager.openAgentDir,
       sessionId: this.sessionId,
+      projectTrusted: this.projectTrusted,
       verbose: options.verbose !== false,
     });
 
@@ -243,12 +253,15 @@ export class AgentSession {
     // including those made by subagents.
     this.onApprovalRequest = typeof options.onApprovalRequest === 'function' ? options.onApprovalRequest : null;
     this._permissionModeExplicit = Boolean(options.permissionMode);
+    // Fallback when nobody can answer approval prompts (the daemon passes accept-edits)
+    this._unattendedPermissionMode = normalizePermissionMode(options.defaultPermissionMode) || 'auto';
     this.permissionEngine = new PermissionEngine({
       workingDir: this.workingDir,
       allowedTools: options.allowedTools,
       disallowedTools: options.disallowedTools,
       onApprovalRequest: this.onApprovalRequest,
       onNotification: (notice) => this.hookManager.runNotification(notice),
+      projectTrusted: this.projectTrusted,
       ...(options.permissionSettings || {}),
     });
     this.permissionEngine.setMode(options.permissionMode || this._defaultPermissionMode());
@@ -297,6 +310,26 @@ export class AgentSession {
     this.autoGenBridge = new AutoGenBridge(this);
     this.autoGenBridge.registerTools(this.toolRegistry);
 
+    // ─── Plugins ──────────────────────────────────────────────────
+    // User plugins (~/.openagent/plugins) always load; project plugins
+    // (<project>/.openagent/plugins) only in trusted folders. Plugin tools are
+    // stamped origin:'plugin', so they never classify below `execute` and can't
+    // replace the built-in tools registered above. Loading is async; run() and
+    // runStream() wait for it before the first model call.
+    this.pluginManager = new PluginManager({
+      pluginDirs: this._pluginDirs(),
+      toolRegistry: this.toolRegistry,
+      verbose: options.verbose !== false,
+    });
+    this.toolRegistry.registerAll(createPluginTools({ manager: this.pluginManager }));
+    this._pluginsReady = options.loadPlugins === false
+      ? Promise.resolve()
+      : this.pluginManager.loadAll().then(({ failed }) => {
+        for (const { name, error } of failed) console.warn(chalk.yellow(`[Plugin] ${name} failed to load: ${error}`));
+      }).catch((err) => {
+        console.warn(chalk.yellow(`[Plugin] Loading plugins failed: ${err?.message || err}`));
+      });
+
     // ─── Self-Improvement Layer (Outcome Tracking + Prompt Evolution) ──
     // Modules are lazy-loaded and data is loaded async (don't block constructor).
     // run()/runStream() await _initPromise before touching these.
@@ -334,18 +367,44 @@ export class AgentSession {
 
   // ─── Permissions ─────────────────────────────────────────────────
 
+  /** Plugin folders for this session: the user's, plus the project's when trusted. @private */
+  _pluginDirs() {
+    const dirs = [path.join(getUserOpenAgentDir(), 'plugins')];
+    if (this.projectTrusted) dirs.push(path.join(this.workingDir, '.openagent', 'plugins'));
+    return dirs;
+  }
+
+  /**
+   * Fire a plugin hook. Plugin failures are reported but never fail the run.
+   * @private
+   */
+  async _runPluginHook(hookName, payload) {
+    if (!this.pluginManager?.hasHooks(hookName)) return [];
+    const results = await this.pluginManager.runHook(hookName, payload);
+    for (const r of results) {
+      if (!r.success) console.warn(chalk.yellow(`[Plugin] ${r.plugin || 'plugin'} ${hookName} hook failed: ${r.error}`));
+    }
+    return results;
+  }
+
+  /** @private */
+  _pluginStartPayload(task) {
+    return { task, sessionId: this.sessionId, workingDir: this.workingDir, model: this.agent?.model || this.model };
+  }
+
   /**
    * Mode used when none was chosen explicitly: settings.json defaultMode, then
    * auto for full-access sessions, ask when someone can answer prompts, and
-   * auto for programmatic sessions without an approval handler (the pre-engine
-   * behavior; guard-rules hard denies still apply).
+   * otherwise options.defaultPermissionMode — auto by default for programmatic
+   * sessions without an approval handler (the pre-engine behavior; guard-rules
+   * hard denies still apply).
    * @private
    */
   _defaultPermissionMode() {
     const fromSettings = normalizePermissionMode(this.permissionEngine?.settingsRules?.defaultMode);
     if (fromSettings) return fromSettings;
     if (this.allowFullAccess) return 'auto';
-    return this.onApprovalRequest ? 'ask' : 'auto';
+    return this.onApprovalRequest ? 'ask' : (this._unattendedPermissionMode || 'auto');
   }
 
   getPermissionMode() {
@@ -424,6 +483,8 @@ export class AgentSession {
     try {
       this.sessionHistory?.flush?.().catch(() => {});
     } catch { /* best-effort */ }
+    // Let plugins release their resources (their cleanup() runs)
+    this.pluginManager?.unloadAll().catch(() => {});
 
     // Clear active graph executions
     this.activeGraphs.clear();
@@ -683,6 +744,8 @@ export class AgentSession {
   async run(task) {
     // Ensure self-improvement data is loaded
     if (this._initPromise) await this._initPromise;
+    // Plugin tools and hooks must be in place before the first model call
+    await this._pluginsReady;
 
     await this.prepareTaskWorkspace(task);
     this.metadata.updated = new Date().toISOString();
@@ -691,6 +754,7 @@ export class AgentSession {
     // Load hooks
     await this.hookManager.load();
     await this._runPromptHooks(task);
+    await this._runPluginHook('onAgentStart', this._pluginStartPayload(task));
     
     // Inject evolved prompt guidance from past outcomes
     const runContext = await this._prepareRunContext(task);
@@ -707,6 +771,14 @@ export class AgentSession {
       
       // Run stop hooks
       await this.hookManager.runStop({ reason: 'task_complete', task });
+      await this._runPluginHook('onTaskComplete', {
+        success: result?.success !== false,
+        task,
+        sessionId: this.sessionId,
+        response: result?.response,
+        stopReason: result?.stopReason,
+        iterations: result?.iterations,
+      });
       
       // Create checkpoint after successful run
       this.createCheckpoint('after_task');
@@ -726,6 +798,7 @@ export class AgentSession {
     } catch (error) {
       // Run stop hooks on error
       await this.hookManager.runStop({ reason: 'error', error: error.message });
+      await this._runPluginHook('onTaskComplete', { success: false, task, sessionId: this.sessionId, error: error.message });
 
       // Record failed outcome
       await this.outcomeTracker?.record({
@@ -758,6 +831,7 @@ export class AgentSession {
    */
   async *runStream(task) {
     if (this._initPromise) await this._initPromise;
+    await this._pluginsReady;
 
     await this.prepareTaskWorkspace(task);
     this.metadata.updated = new Date().toISOString();
@@ -765,6 +839,7 @@ export class AgentSession {
 
     await this.hookManager.load();
     await this._runPromptHooks(task);
+    await this._runPluginHook('onAgentStart', this._pluginStartPayload(task));
     await this._prepareRunContext(task);
 
     try {
@@ -772,8 +847,10 @@ export class AgentSession {
         yield chunk;
       }
       await this.hookManager.runStop({ reason: 'task_complete', task });
+      await this._runPluginHook('onTaskComplete', { success: true, task, sessionId: this.sessionId });
     } catch (error) {
       await this.hookManager.runStop({ reason: 'error', error: error.message });
+      await this._runPluginHook('onTaskComplete', { success: false, task, sessionId: this.sessionId, error: error.message });
       throw error;
     }
   }
@@ -1588,6 +1665,7 @@ export class AgentSession {
     if (this.sessionHistory?.buffer?.length > 0) {
       this.sessionHistory.flush().catch(() => {});
     }
+    this.pluginManager?.unloadAll().catch(() => {});
 
     // Clear workflow graphs
     if (this.workflowRegistry) {

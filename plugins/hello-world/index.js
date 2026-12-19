@@ -52,14 +52,14 @@ class HelloWorldPlugin extends Plugin {
         },
         required: ['name'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         this.greetCount++;
         const greeting = this.getConfig('greeting', 'Hello');
         const suffix = this.getConfig('exclamation', true) ? '!' : '.';
         
         return {
           success: true,
-          message: `${greeting}, ${params.name}!${suffix}`,
+          message: `${greeting}, ${params.name}${suffix}`,
           greetCount: this.greetCount,
         };
       },
@@ -88,7 +88,7 @@ class HelloWorldPlugin extends Plugin {
         },
         required: ['message'],
       },
-      handler: async (params) => {
+      execute: async (params) => {
         const prefix = params.prefix || this.getConfig('defaultPrefix', 'You said:');
         return {
           success: true,

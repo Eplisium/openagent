@@ -31,6 +31,9 @@ export class ChannelRouter extends EventEmitter {
     /** @type {Map<string, {channelName: string, targetId: string}>} */
     this.sessionRoutes = new Map(); // sessionKey → origin info for response routing
 
+    /** @type {Map<string, Promise<void>>} */
+    this._runQueues = new Map(); // sessionKey → tail of that conversation's queued runs
+
     this._running = false;
   }
 
@@ -41,10 +44,11 @@ export class ChannelRouter extends EventEmitter {
   registerChannel(adapter) {
     this.channels.set(adapter.name, adapter);
 
-    // Listen for incoming messages from this channel
-    adapter.onMessage(async (message) => {
-      await this._handleIncoming(adapter.name, message);
-    });
+    // Listen for incoming messages from this channel. Failures are reported as
+    // channel errors; they must not become unhandled rejections in the emitter.
+    adapter.onMessage((message) => this._handleIncoming(adapter.name, message).catch((error) => {
+      this.emit('channel_error', { name: adapter.name, error: error?.message || String(error) });
+    }));
   }
 
   /**
@@ -92,38 +96,54 @@ export class ChannelRouter extends EventEmitter {
   }
 
   /**
-   * Handle an incoming message from any channel
+   * Handle an incoming message from any channel. Messages for the same
+   * conversation run one at a time, in arrival order (a session can't run two
+   * tasks at once).
    * @private
    */
-  async _handleIncoming(channelName, message) {
-    const { targetId, content, metadata } = message;
+  _handleIncoming(channelName, message) {
+    const sessionKey = `${channelName}:${message.targetId}`;
+    const previous = this._runQueues.get(sessionKey) || Promise.resolve();
+    const run = previous.then(() => this._runMessage(channelName, sessionKey, message));
+    const tail = run.catch(() => {});
+    this._runQueues.set(sessionKey, tail);
+    tail.then(() => {
+      if (this._runQueues.get(sessionKey) === tail) this._runQueues.delete(sessionKey);
+    });
+    return run;
+  }
 
-    // Build a session key from channel + target
-    const sessionKey = `${channelName}:${targetId}`;
+  /** @private */
+  async _runMessage(channelName, sessionKey, message) {
+    const { targetId, content, metadata } = message;
+    const adapter = this.channels.get(channelName);
 
     // Store the route so we know where to send responses
     this.sessionRoutes.set(sessionKey, { channelName, targetId });
-
-    // Get or create a session for this conversation
-    const { session, created } = await this.sessionPool.getOrCreate(sessionKey, {
-      ...this.sessionDefaults,
-      channelContext: { type: channelName, id: targetId },
-    });
-
-    if (created) {
-      this.emit('session_created', { sessionKey, channelName, targetId });
-    }
 
     // Notify task start
     if (this.onTaskStart) {
       this.onTaskStart({ sessionKey, channelName, targetId, content });
     }
-    this.emit('task_start', { sessionKey, channelName, targetId });
+    this.emit('task_start', { sessionKey, channelName, targetId, content });
 
+    let session = null;
     let restoreCallbacks = () => {};
 
     try {
-      const adapter = this.channels.get(channelName);
+      // Get or create a session for this conversation
+      const requestedModel = typeof metadata?.model === 'string' && metadata.model.trim() ? metadata.model.trim() : null;
+      // Marked busy while the task runs so the pool never evicts it mid-run
+      const acquired = await this.sessionPool.getOrCreate(sessionKey, {
+        ...this.sessionDefaults,
+        ...(requestedModel && { model: requestedModel }),
+        channelContext: { type: channelName, id: targetId },
+      }, { busy: true });
+      session = acquired.session;
+      if (acquired.created) {
+        this.emit('session_created', { sessionKey, channelName, targetId });
+      }
+
       restoreCallbacks = this._wireAgentEvents(session, adapter, targetId, {
         sessionKey,
         channelName,
@@ -167,18 +187,17 @@ export class ChannelRouter extends EventEmitter {
 
     } catch (error) {
       // Send error back through the channel
-      const adapter = this.channels.get(channelName);
       await this._sendEvent(adapter, targetId, GATEWAY_EVENT_TYPES.ERROR, {
         sessionId: targetId,
-        internalSessionId: session.sessionId,
-        iteration: session.agent?.iterationCount ?? null,
+        internalSessionId: session?.sessionId ?? null,
+        iteration: session?.agent?.iterationCount ?? null,
         error: error.message,
       });
       if (adapter) {
         await adapter.sendMessage(targetId, `Error: ${error.message}`, {
           type: 'error',
           sessionId: targetId,
-          internalSessionId: session.sessionId,
+          internalSessionId: session?.sessionId ?? null,
         });
       }
 
@@ -188,6 +207,7 @@ export class ChannelRouter extends EventEmitter {
       this.emit('task_end', { sessionKey, channelName, targetId, success: false, error: error.message });
     } finally {
       restoreCallbacks();
+      if (session) this.sessionPool.setBusy?.(sessionKey, false);
     }
   }
 

@@ -423,7 +423,9 @@ export class WorkflowGraph {
       }
     }
 
-    // 6. Detect cycles in the graph (excluding parallel edges which are handled at runtime)
+    // 6. Reject loops that can never exit (parallel edges excluded; they are handled
+    //    at runtime). Loops with a conditional route out are allowed and bounded at
+    //    runtime by maxCycles (GraphCycleError).
     const cycleError = this._detectCycle();
     if (cycleError) {
       errors.push(cycleError);
@@ -483,61 +485,72 @@ export class WorkflowGraph {
   }
 
   /**
-   * Detects cycles in the graph using DFS.
-   * @returns {string|null} Error message if cycle detected, null otherwise
+   * Finds loops (reachable from the entry point) that can never exit.
+   *
+   * A loop is allowed when at least one of its nodes has a conditional route to
+   * END or to a node outside the loop; how long it may spin is bounded at runtime
+   * by maxCycles. A loop with no such route (e.g. only simple edges) can never
+   * finish, so it is rejected. Parallel edges are excluded, as they are handled at
+   * runtime with explicit join nodes.
+   *
+   * @returns {string|null} Error message for the first inescapable loop, null otherwise
    * @private
    */
   _detectCycle() {
-    const visited = new Set();
-    const recursionStack = new Set();
+    if (!this._entryPoint || !this._nodes.has(this._entryPoint)) return null;
 
-    // Build adjacency list from all edge types
-    const getEdges = (node) => {
-      const edges = [];
-      if (this._edges.has(node)) {
-        edges.push(this._edges.get(node));
-      }
-      if (this._conditionalEdges.has(node)) {
-        const mapping = this._conditionalEdges.get(node).mapping;
-        edges.push(...Object.values(mapping));
-      }
-      // Note: parallel edges are excluded from cycle detection as they're
-      // handled at runtime with explicit join nodes
-      return edges;
+    // Successors over simple + conditional edges (unknown targets are reported elsewhere)
+    const successors = (node) => {
+      const next = [];
+      if (this._edges.has(node)) next.push(this._edges.get(node));
+      if (this._conditionalEdges.has(node)) next.push(...Object.values(this._conditionalEdges.get(node).mapping));
+      return next.filter(target => target !== END && target !== START && this._nodes.has(target));
     };
 
-    const dfs = (node, path) => {
-      if (recursionStack.has(node)) {
-        const cycleStart = path.indexOf(node);
-        const cycle = path.slice(cycleStart).concat(node);
-        return `Cycle detected: ${cycle.join(' → ')}`;
+    // Nodes reachable from `from` in one or more steps
+    const reachableFrom = (from) => {
+      const seen = new Set();
+      const stack = successors(from);
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (seen.has(node)) continue;
+        seen.add(node);
+        stack.push(...successors(node));
       }
-
-      if (visited.has(node)) {
-        return null;
-      }
-
-      visited.add(node);
-      recursionStack.add(node);
-
-      const edges = getEdges(node);
-      for (const next of edges) {
-        if (next === END || next === START) continue;
-        if (!this._nodes.has(next)) continue; // Skip invalid nodes (will be caught by other validation)
-
-        const result = dfs(next, [...path, next]);
-        if (result) return result;
-      }
-
-      recursionStack.delete(node);
-      return null;
+      return seen;
     };
 
-    // Check from entry point and all reachable nodes
-    const startNodes = this._entryPoint ? [this._entryPoint] : [];
-    for (const node of startNodes) {
-      const result = dfs(node, [node]);
-      if (result) return result;
+    const relevant = new Set([this._entryPoint, ...reachableFrom(this._entryPoint)]);
+    const reach = new Map([...relevant].map(node => [node, reachableFrom(node)]));
+    const checked = new Set();
+
+    for (const node of relevant) {
+      if (checked.has(node) || !reach.get(node).has(node)) continue;
+
+      // The loop containing `node`: every node it reaches that can reach it back
+      const loop = new Set([...reach.get(node)].filter(other => reach.get(other).has(node)));
+      for (const member of loop) checked.add(member);
+
+      const canExit = [...loop].some(member => {
+        const conditional = this._conditionalEdges.get(member);
+        return Boolean(conditional) && Object.values(conditional.mapping).some(target => !loop.has(target));
+      });
+      if (canExit) continue;
+
+      // Describe one concrete cycle through the loop for the error message
+      const path = [node];
+      let current = node;
+      for (;;) {
+        const next = successors(current).find(target => loop.has(target));
+        const seenAt = path.indexOf(next);
+        if (seenAt !== -1) {
+          path.push(next);
+          return `Cycle detected with no exit: ${path.slice(seenAt).join(' → ')}. ` +
+            'Loops must pass through a conditional edge that can route out of the loop (e.g. to END).';
+        }
+        path.push(next);
+        current = next;
+      }
     }
 
     return null;

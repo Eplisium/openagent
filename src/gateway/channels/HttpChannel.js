@@ -4,28 +4,45 @@
  * Provides:
  * - POST /api/task — Submit a task (JSON: { message, model?, sessionId? })
  * - GET /api/events — SSE stream for real-time events
+ *     ?sessionId=<id> streams one session; ?sessionId=* streams every session;
+ *     without it a client only gets events that aren't tied to a session.
  * - GET /api/health — Health check
  * - GET /api/status — Router + session status
+ *
+ * Security: listens on 127.0.0.1 by default. Requests that carry a browser
+ * Origin are refused unless the origin is allow-listed (corsOrigins), so a web
+ * page can't submit tasks; without an auth token, a loopback server also
+ * refuses foreign Host headers (DNS rebinding).
  */
 
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { ChannelAdapter } from '../ChannelAdapter.js';
 import { createGatewayEvent, GATEWAY_EVENT_TYPES } from '../events.js';
+import {
+  DEFAULT_GATEWAY_HOST, bearerTokenMatches, hostnameOf, isLoopbackHost, isOriginAllowed, normalizeOrigins,
+} from '../security.js';
 
 const DEFAULT_HEARTBEAT_MS = 20000;
 const DEFAULT_SOFT_BUFFER_BYTES = 256 * 1024;
 const DEFAULT_HARD_BUFFER_BYTES = 1024 * 1024;
 const DEFAULT_EVENT_HISTORY_LIMIT = 500;
+const MAX_SESSION_ID_LENGTH = 200;
+
+/** Subscribes an SSE client to every session's events. */
+export const ALL_SESSIONS = '*';
 
 export class HttpChannel extends ChannelAdapter {
   constructor(config = {}) {
     super('http', config);
     this.port = config.port || 3000;
-    this.host = config.host || '0.0.0.0';
+    this.host = config.host || DEFAULT_GATEWAY_HOST;
     this.authToken = config.authToken || null;
+    this.corsOrigins = normalizeOrigins(config.corsOrigins);
+    this.log = typeof config.log === 'function' ? config.log : console.log;
     this.server = null;
     this.heartbeatMs = config.heartbeatMs || DEFAULT_HEARTBEAT_MS;
     this.softBufferBytes = config.softBufferBytes || DEFAULT_SOFT_BUFFER_BYTES;
@@ -48,18 +65,35 @@ export class HttpChannel extends ChannelAdapter {
   _buildApp() {
     const app = new Hono();
 
-    // CORS middleware
-    app.use('*', cors({
-      origin: '*',
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Last-Event-ID'],
-    }));
+    // Browser and DNS-rebinding guard. A web page can POST a text/plain body
+    // without a CORS preflight, so CORS headers alone don't stop it.
+    app.use('*', async (c, next) => {
+      const origin = c.req.header('origin');
+      if (origin && !this._originAllowed(origin)) {
+        return c.json({ error: 'Origin not allowed' }, 403);
+      }
+      if (!this.authToken && isLoopbackHost(this.host)) {
+        const hostHeader = c.req.header('host') || new URL(c.req.url).host;
+        if (!isLoopbackHost(hostnameOf(hostHeader))) {
+          return c.json({ error: 'Host not allowed' }, 403);
+        }
+      }
+      await next();
+    });
+
+    // CORS only for allow-listed origins (runs before auth so preflights work)
+    if (this.corsOrigins.length > 0) {
+      app.use('*', cors({
+        origin: (origin) => (this._originAllowed(origin) ? origin : null),
+        allowMethods: ['GET', 'POST', 'OPTIONS'],
+        allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Last-Event-ID'],
+      }));
+    }
 
     // Auth middleware (if token configured)
     if (this.authToken) {
       app.use('*', async (c, next) => {
-        const authHeader = c.req.header('authorization');
-        if (!authHeader || authHeader !== `Bearer ${this.authToken}`) {
+        if (!bearerTokenMatches(c.req.header('authorization'), this.authToken)) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -75,14 +109,19 @@ export class HttpChannel extends ChannelAdapter {
         return c.json({ error: 'Invalid JSON body' }, 400);
       }
 
-      const { message, sessionId, model } = data;
+      const { message, sessionId, model } = data || {};
 
-      if (!message) {
+      if (typeof message !== 'string' || !message.trim()) {
         return c.json({ error: 'Missing "message" field' }, 400);
       }
+      // Omitted, null or "" starts a new session
+      if (sessionId !== undefined && sessionId !== null && sessionId !== '' && (typeof sessionId !== 'string'
+        || !sessionId.trim() || sessionId.length > MAX_SESSION_ID_LENGTH || sessionId === ALL_SESSIONS)) {
+        return c.json({ error: `"sessionId" must be a non-blank string of at most ${MAX_SESSION_ID_LENGTH} characters (not "${ALL_SESSIONS}")` }, 400);
+      }
 
-      // Generate a target ID for this request
-      const targetId = sessionId || `http-${++this._clientIdCounter}`;
+      // Unguessable id, so other clients can't subscribe to this session by counting
+      const targetId = sessionId || `http-${randomUUID()}`;
 
       // Emit the message to the channel router
       this._emitMessage({
@@ -187,7 +226,7 @@ export class HttpChannel extends ChannelAdapter {
           hostname: this.host,
         }, (_info) => {
           this._running = true;
-          console.log(`[HTTP] Channel started on ${this.host}:${this.port}`);
+          this.log(`[HTTP] Channel started on ${this.host}:${this.port}`);
           resolve();
         });
 
@@ -295,9 +334,14 @@ export class HttpChannel extends ChannelAdapter {
     }
   }
 
+  /** Clients see their own session's events; only `sessionId=*` clients see every session. */
   _clientMatchesTarget(client, targetId) {
-    if (!targetId) return true;
-    return client.id === targetId || client.targetId === targetId || !client.targetId;
+    if (!targetId || client.targetId === ALL_SESSIONS) return true;
+    return client.id === targetId || client.targetId === targetId;
+  }
+
+  _originAllowed(origin) {
+    return isOriginAllowed(origin, this.corsOrigins);
   }
 
   async _writeEventToClient(client, event, _options = {}) {
@@ -408,9 +452,7 @@ export class HttpChannel extends ChannelAdapter {
     const recoverable = Number.isFinite(lastId)
       ? this.eventHistory.filter(event => Number.parseInt(event.id, 10) > lastId)
       : [];
-    const filtered = client.targetId
-      ? recoverable.filter(event => event.sessionId === client.targetId)
-      : recoverable;
+    const filtered = recoverable.filter(event => this._clientMatchesTarget(client, event.sessionId));
 
     await this._writeEventToClient(client, createGatewayEvent(GATEWAY_EVENT_TYPES.STATE_RECOVERY, {
       sessionId: client.targetId,

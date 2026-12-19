@@ -35,6 +35,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
 import { getInstallationDir, isInsideInstallationDir } from './paths.js';
+import {
+  findProjectConfig, formatUntrustedNotice, getTrustStorePath, isFolderTrusted, trustFolder, trustFolderForSession,
+} from './permissions/trust.js';
 import { resolveCommand, parseCommand } from './cli/commands.js';
 import { multilinePrompt, MultilineInput } from './cli/multilineInput.js';
 import { createActivityIndicator, restoreCursor } from './cli/animation.js';
@@ -198,6 +201,10 @@ export class CLI {
     this.disallowedTools = Array.isArray(options.disallowedTools) ? options.disallowedTools : [];
     this._approvalHandler = null;
 
+    // --trust-project, and a listener for the active session (the companion server mirrors it)
+    this.trustProject = options.trustProject === true;
+    this.onSessionChange = typeof options.onSessionChange === 'function' ? options.onSessionChange : null;
+
     // Startup options: --resume [id] / --continue / --model
     this.resumeTarget = options.resume ?? null;
     this.continueSession = options.continueSession === true;
@@ -260,6 +267,7 @@ export class CLI {
 
     console.log(chalk.hex(this.theme.success)('  ✓ api key configured'));
     console.log(chalk.hex(this.theme.muted)(`  ${this.workingDir}`));
+    await this.checkFolderTrust();
 
     // Initialize model browser
     this.modelBrowser = new ModelBrowser();
@@ -332,6 +340,64 @@ export class CLI {
     console.log('');
 
     await this.mainLoop();
+  }
+
+  /**
+   * Project config that can run code or widen permissions (settings allow rules,
+   * defaultMode, hooks, providers.json, plugins) is ignored until the folder is
+   * trusted. Asks only when such config exists. Must run before sessions are created.
+   * @returns {Promise<boolean>} true when project config applies
+   */
+  async checkFolderTrust() {
+    if (this.trustProject) {
+      trustFolderForSession(this.workingDir);
+      return true;
+    }
+    if (isFolderTrusted(this.workingDir)) return true;
+    const found = findProjectConfig(this.workingDir);
+    if (found.length === 0) return false;
+
+    const muted = chalk.hex(this.theme.muted);
+    const success = chalk.hex(this.theme.success);
+    console.log('');
+    console.log(chalk.hex(this.theme.warning)('  ⚠ This folder has OpenAgent config that can run code or change permissions:'));
+    for (const item of found) {
+      console.log(muted(`    • ${item.detail} (${path.relative(this.workingDir, item.file) || item.file})`));
+    }
+    if (!process.stdin.isTTY) {
+      console.log(muted('  Ignoring it. Start with --trust-project to apply it.'));
+      return false;
+    }
+
+    const { choice } = await promptWithTerminalReset([{
+      type: 'list',
+      name: 'choice',
+      message: 'Trust this folder?',
+      choices: [
+        { name: 'No, ignore this config', value: 'no' },
+        { name: 'Yes, for this session', value: 'session' },
+        { name: 'Yes, and remember this folder', value: 'remember' },
+      ],
+      default: 'no',
+    }]);
+
+    if (choice === 'remember') {
+      try {
+        trustFolder(this.workingDir);
+        console.log(success(`  ✓ trusted (saved in ${getTrustStorePath()})`));
+      } catch (error) {
+        trustFolderForSession(this.workingDir);
+        console.log(chalk.hex(this.theme.warning)(`  ⚠ Could not save trust (${error.message}); trusted for this session only.`));
+      }
+      return true;
+    }
+    if (choice === 'session') {
+      trustFolderForSession(this.workingDir);
+      console.log(success('  ✓ trusted for this session'));
+      return true;
+    }
+    console.log(muted('  Ignoring this folder\'s config. Start with --trust-project to apply it.'));
+    return false;
   }
 
   /**
@@ -637,6 +703,7 @@ export class CLI {
     this.session = nextSession;
     this.syncSessionModelState(modelId);
     this.lastSaveTime = Date.now();
+    this.onSessionChange?.(nextSession);
     return nextSession;
   }
 
@@ -775,16 +842,19 @@ export class CLI {
       printIterationLabel(this, this.session.agent.formatIterationLabel?.() || iteration);
     };
 
+    // Callbacks set before the task (e.g. the companion server's) keep receiving events
     this.session.agent.onToolStart = (toolName, args) => {
       toolCallCount++;
       printEnhancedToolCallStart(this, toolName, args, toolCallCount, startTime);
+      previousCallbacks.onToolStart?.(toolName, args);
     };
 
     this.session.agent.onToolEnd = (toolName, result) => {
       printEnhancedToolCallEnd(this, toolName, result, startTime, toolCallCount);
+      previousCallbacks.onToolEnd?.(toolName, result);
     };
 
-    this.session.agent.onResponse = null;
+    this.session.agent.onResponse = previousCallbacks.onResponse || null;
     this.session.agent.onStreamProgress = this._createStreamProgressHandler();
 
     this._streamRenderer = createStreamingRenderer(this);
@@ -921,11 +991,13 @@ export class CLI {
     this.session.agent.onToolStart = (toolName, args) => {
       toolCallCount++;
       printEnhancedToolCallStart(this, toolName, args, toolCallCount, startTime);
+      previousCallbacks.onToolStart?.(toolName, args);
     };
     this.session.agent.onToolEnd = (toolName, result) => {
       printEnhancedToolCallEnd(this, toolName, result, startTime, toolCallCount);
+      previousCallbacks.onToolEnd?.(toolName, result);
     };
-    this.session.agent.onResponse = null;
+    this.session.agent.onResponse = previousCallbacks.onResponse || null;
     this.session.agent.onStreamProgress = this._createStreamProgressHandler();
     this._streamRenderer = createStreamingRenderer(this);
     this.session.agent.onContentDelta = (delta) => {
@@ -1611,20 +1683,29 @@ if (parsedArgs.help) {
     --allowed-tools <rules>          Comma-separated allow rules, e.g. "read_file,exec(npm test:*)"
     --disallowed-tools <rules>       Comma-separated deny rules, e.g. "exec(git push:*)"
     --full-access                    Alias for --permission-mode auto
+    --trust-project                  Apply this folder's .openagent config (allow rules, default mode,
+                                     hooks, providers.json, plugins) for this run; otherwise it is
+                                     ignored until you trust the folder
 
   \x1b[1mServers:\x1b[0m
-    --daemon                         Run as headless gateway server
+    --daemon                         Run as headless gateway server (sessions default to accept-edits)
     --companion                      Start companion WebSocket server alongside CLI
-    --port <number>                  Port for daemon/companion (default: daemon=auto, companion=3200)
-    --channels <list>                Daemon channels (comma-separated)
+    --port <number>                  Port for daemon/companion (default: daemon=3000, companion=3200)
+    --host <address>                 Bind address (default: 127.0.0.1; others need a token)
+    --channels <list>                Daemon channels (comma-separated: http, stdio)
     --perf                           Enable per-iteration performance logging
     -h, --help                       Show this help message
 
   \x1b[1mEnvironment:\x1b[0m
     OPENROUTER_API_KEY               Your OpenRouter API key
     OPENAGENT_MODEL                  Default model for headless runs
+    OPENAGENT_HOME                   User config folder (default: ~/.openagent)
     OPENAGENT_FULL_ACCESS=true       Same as --full-access
+    OPENAGENT_TRUST_PROJECT=1        Same as --trust-project (e.g. for CI)
     OPENAGENT_PERF=true              Same as --perf
+    GATEWAY_AUTH_TOKEN               Bearer token for --daemon (required off 127.0.0.1)
+    GATEWAY_CORS_ORIGINS             Browser origins allowed to call --daemon (comma-separated)
+    OPENAGENT_COMPANION_TOKEN        Token for --companion (required off 127.0.0.1)
 
   \x1b[1mExamples:\x1b[0m
     openagent                                    Start interactive session
@@ -1632,7 +1713,7 @@ if (parsedArgs.help) {
     openagent -p "explain src/cli.js"            One-shot answer on stdout
     git diff | openagent -p "review this" --output-format json
     openagent -p "fix failing tests" --allowed-tools "exec(npm test:*)" --max-turns 20
-    openagent --daemon --port 8080               Run as gateway on port 8080
+    openagent --daemon --port 8080               Run as gateway on 127.0.0.1:8080
     openagent skills list                        List available skills
 
   Exit codes: 0 success · 1 error · 2 bad arguments. See docs/HEADLESS.md.
@@ -1651,6 +1732,7 @@ if (resolvedArgv && resolvedFilename === resolvedArgv) {
     model: parsedArgs.model,
     resume: parsedArgs.resume,
     continueSession: parsedArgs.continue,
+    trustProject: parsedArgs.trustProject,
     ...(parsedArgs.cwd && { workingDir: path.resolve(parsedArgs.cwd) }),
   };
 
@@ -1680,15 +1762,28 @@ if (resolvedArgv && resolvedFilename === resolvedArgv) {
   } else if (parsedArgs.daemon) {
     const daemonPort = parseInt(parsedArgs.port, 10) || undefined;
     const daemonChannels = parsedArgs.channels || undefined;
+    const daemonDir = path.resolve(parsedArgs.cwd || process.cwd());
+
+    if (parsedArgs.trustProject) {
+      trustFolderForSession(daemonDir);
+    } else if (!isFolderTrusted(daemonDir)) {
+      const ignored = findProjectConfig(daemonDir);
+      if (ignored.length > 0) process.stderr.write(`${formatUntrustedNotice(daemonDir, ignored)}\n`);
+    }
 
     import('./gateway/GatewayDaemon.js').then(({ GatewayDaemon }) => {
       const daemon = new GatewayDaemon({
         ...(daemonPort && { port: daemonPort }),
-        ...(daemonChannels && { channels: daemonChannels.split(',').map(s => s.trim()) }),
+        ...(parsedArgs.host && { host: parsedArgs.host }),
+        ...(daemonChannels && { channels: daemonChannels.split(',').map(s => s.trim()).filter(Boolean) }),
         sessionDefaults: {
+          workingDir: daemonDir,
           allowFullAccess,
           permissions,
           ...(startupPermissionMode && { permissionMode: startupPermissionMode }),
+          ...(parsedArgs.model && { model: parsedArgs.model }),
+          allowedTools: parsedArgs.allowedTools,
+          disallowedTools: parsedArgs.disallowedTools,
         },
       });
       return daemon.start();
@@ -1702,12 +1797,10 @@ if (resolvedArgv && resolvedFilename === resolvedArgv) {
     const companionPort = parseInt(parsedArgs.port, 10) || 3200;
 
     import('./gateway/CompanionServer.js').then(async ({ CompanionServer }) => {
-      const companion = new CompanionServer({ port: companionPort });
+      const companion = new CompanionServer({ port: companionPort, ...(parsedArgs.host && { host: parsedArgs.host }) });
       await companion.start();
-      const cli = await runCLI(cliOptions);
-      if (cli?.session) {
-        companion.attachSession(cli.session);
-      }
+      // Mirror whichever session the CLI is using (new, resumed or switched)
+      await runCLI({ ...cliOptions, onSessionChange: (session) => companion.attachSession(session) });
     }).catch((error) => {
       logger.error('Fatal error', { message: error.message });
       process.exit(1);

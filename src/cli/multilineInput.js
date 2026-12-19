@@ -19,7 +19,7 @@ import chalk from '../utils/chalk-compat.js';
 import { resetTerminalInput } from './terminal.js';
 import fs from '../utils/fs-compat.js';
 import path from 'path';
-import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import { displayWidth, clipLine } from './layout.js';
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -48,7 +48,7 @@ function nextBoundary(line, col) {
 }
 
 // History file path
-const HISTORY_FILE = path.join(os.homedir(), '.openagent', 'history.json');
+const HISTORY_FILE = path.join(getUserOpenAgentDir(), 'history.json');
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 In-process clipboard

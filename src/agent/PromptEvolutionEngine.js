@@ -11,6 +11,73 @@
 import fs from '../utils/fs-compat.js';
 import path from 'path';
 
+/**
+ * Failure categories and the fixed lesson each one becomes. Raw failure text is
+ * never stored or injected: error messages can echo tool output, web pages or
+ * file contents, and lessons are fed into every later system prompt.
+ * Order matters: the first matching pattern wins.
+ */
+const FAILURE_LESSONS = [
+  ['rate_limit', /rate.?limit|too many requests|\b429\b/i,
+    'Provider rate limits were hit: keep requests and retries lean, and back off instead of retrying immediately.'],
+  ['context_length', /context (length|window)|maximum context|too many tokens|token limit/i,
+    'The model context overflowed: read only the parts of files you need and keep tool output small.'],
+  ['timeout', /timed? ?out/i,
+    'A step timed out: break long work into smaller steps and avoid long-running or blocking commands.'],
+  ['edit_mismatch', /edit mismatch|text not found/i,
+    'An edit did not match the file: re-read it and copy the exact current text before editing.'],
+  ['permission', /permission|eacces|eperm|forbidden|denied|\b403\b/i,
+    'An action was not permitted: stay inside the allowed directories and check permissions before retrying.'],
+  ['not_found', /enoent|not found|no such file|\b404\b/i,
+    'Something that was referenced did not exist: verify paths, names and URLs (list or read first) before using them.'],
+  ['network', /network|fetch failed|econn\w*|enotfound|eai_again|socket hang up/i,
+    'A network request failed: check that the service is reachable and handle connection errors gracefully.'],
+  ['parse', /parse|json|unexpected token|syntax ?error/i,
+    'Structured data failed to parse: validate JSON and tool arguments before using them.'],
+  ['budget', /budget|cost|insufficient credits|\b402\b|max(imum)? iterations/i,
+    'A budget or iteration limit was reached: plan first and keep each step focused.'],
+];
+const UNKNOWN_FAILURE = {
+  category: 'unknown',
+  lesson: 'A task failed for an unclassified reason: verify assumptions and check each tool result before moving on.',
+};
+const MAX_LESSON_LENGTH = 200;
+
+/**
+ * Map a failure reason to a fixed category and lesson.
+ * @param {string} [reason]
+ * @returns {{category: string, lesson: string}}
+ */
+export function categorizeFailure(reason) {
+  const text = String(reason ?? '');
+  const match = FAILURE_LESSONS.find(([, pattern]) => pattern.test(text));
+  return match ? { category: match[0], lesson: match[2] } : { ...UNKNOWN_FAILURE };
+}
+
+/** Explicit lessons: one plain line, control characters stripped, length capped. */
+function cleanLesson(text) {
+  const line = String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return line.length > MAX_LESSON_LENGTH ? `${line.slice(0, MAX_LESSON_LENGTH - 1)}…` : line;
+}
+
+/**
+ * Re-derive a persisted learning, so raw text saved by older versions
+ * ("Avoid: <error message>") never reaches a prompt.
+ */
+function sanitizeLearning(learning) {
+  if (!learning || typeof learning !== 'object') return null;
+  const text = String(learning.text ?? '');
+  if (learning.category === 'lesson' || (!learning.category && !text.startsWith('Avoid: '))) {
+    const lesson = cleanLesson(text);
+    return lesson ? { ...learning, category: 'lesson', text: lesson } : null;
+  }
+  const known = FAILURE_LESSONS.find(([category]) => category === learning.category);
+  const failure = known
+    ? { category: known[0], lesson: known[2] }
+    : (learning.category ? { ...UNKNOWN_FAILURE } : categorizeFailure(text.slice('Avoid: '.length)));
+  return { ...learning, category: failure.category, text: failure.lesson };
+}
+
 export class PromptEvolutionEngine {
   /**
    * @param {import('./OutcomeTracker.js').OutcomeTracker} outcomeTracker
@@ -41,6 +108,9 @@ export class PromptEvolutionEngine {
         const data = await fs.readJson(this.evolutionsFile);
         if (Array.isArray(data)) {
           for (const e of data) {
+            if (!e || typeof e.key !== 'string') continue;
+            e.learnings = (Array.isArray(e.learnings) ? e.learnings : []).map(sanitizeLearning).filter(Boolean);
+            e.augmentation = this._buildAugmentation(e.learnings);
             this.evolutions.set(e.key, e);
           }
         }
@@ -70,10 +140,9 @@ export class PromptEvolutionEngine {
       if (relevant.length > 0) {
         parts.push('## ⚠️ Known Failure Patterns (from past experience)');
         for (const p of relevant) {
-          parts.push(`- **${p.category}** (${p.count} occurrences): Be extra careful with this error type.`);
-          if (p.examples.length > 0) {
-            parts.push(`  Example: "${p.examples[0].slice(0, 100)}"`);
-          }
+          // Category and count only: examples are raw error messages / task text
+          const category = String(p.category).replace(/[^\w -]/g, '').slice(0, 40);
+          parts.push(`- **${category}** (${p.count} occurrences): Be extra careful with this error type.`);
         }
         parts.push('');
       }
@@ -132,8 +201,9 @@ export class PromptEvolutionEngine {
    * @param {string} [context.lesson] - What was learned
    */
   async learn(context) {
+    const lesson = cleanLesson(context.lesson);
     // Only evolve on failures or explicit lessons
-    if (context.success && !context.lesson) return;
+    if (context.success && !lesson) return;
 
     const key = context.skill && context.skill !== 'none'
       ? `skill:${context.skill}`
@@ -152,9 +222,12 @@ export class PromptEvolutionEngine {
       };
     }
 
-    // Add the new learning
+    // Add the new learning. A failure is reduced to a fixed category + canned
+    // lesson; the raw failureReason is never stored or put in a prompt.
+    const failure = lesson ? null : categorizeFailure(context.failureReason);
     const learning = {
-      text: context.lesson || `Avoid: ${context.failureReason || 'unknown failure'}`,
+      text: lesson || failure.lesson,
+      category: failure ? failure.category : 'lesson',
       timestamp: new Date().toISOString(),
       taskType: context.taskType,
     };
@@ -202,13 +275,15 @@ export class PromptEvolutionEngine {
   }
 
   _buildAugmentation(learnings) {
-    if (learnings.length === 0) return '';
-
-    const lines = ['Lessons from past tasks:'];
-    for (const l of learnings.slice(-10)) {
-      lines.push(`- ${l.text}`);
+    // Category lessons repeat, so list each distinct lesson once (most recent 10)
+    const recent = [];
+    for (let i = learnings.length - 1; i >= 0 && recent.length < 10; i--) {
+      const text = learnings[i]?.text;
+      if (text && !recent.includes(text)) recent.unshift(text);
     }
-    return lines.join('\n');
+    if (recent.length === 0) return '';
+
+    return ['Lessons from past tasks:', ...recent.map(text => `- ${text}`)].join('\n');
   }
 
   async _save() {
@@ -228,7 +303,8 @@ export class PromptEvolutionEngine {
  * @property {string} type - 'skill' or 'spec'
  * @property {string} name
  * @property {string} augmentation
- * @property {Array<{text: string, timestamp: string, taskType: string}>} learnings
+ * @property {Array<{text: string, category: string, timestamp: string, taskType: string}>} learnings
+ *   category is a FAILURE_LESSONS id, 'unknown', or 'lesson' (explicit lesson text)
  * @property {number} version
  * @property {string} lastUpdated
  */

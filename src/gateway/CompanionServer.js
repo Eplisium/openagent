@@ -5,11 +5,19 @@
  * companion apps (desktop menu bar, mobile apps, browser extensions).
  * 
  * Protocol: CompanionProtocol (state sync, control plane, file watching)
+ *
+ * Listens on 127.0.0.1 by default. Other addresses need a token
+ * (OPENAGENT_COMPANION_TOKEN; clients send "Authorization: Bearer <token>" or
+ * ?token=). Browsers ignore CORS for WebSockets, so handshakes carrying an
+ * Origin are refused unless it is listed in OPENAGENT_COMPANION_ORIGINS.
  */
 
 import http from 'http';
 import { EventEmitter } from 'events';
 import { WsSink } from './WsSink.js';
+import {
+  DEFAULT_GATEWAY_HOST, assertSafeBinding, bearerTokenMatches, isOriginAllowed, normalizeOrigins, secretMatches,
+} from './security.js';
 
 // Try to import ws — it's an optional dependency
 let WebSocketServer = null;
@@ -24,11 +32,17 @@ export class CompanionServer extends EventEmitter {
   /**
    * @param {object} options
    * @param {number} options.port - WebSocket port (default: 3200)
+   * @param {string} [options.host] - Bind address (default: 127.0.0.1)
+   * @param {string} [options.authToken] - Required for non-loopback hosts (OPENAGENT_COMPANION_TOKEN)
+   * @param {string[]|string} [options.allowedOrigins] - Browser origins allowed to connect (OPENAGENT_COMPANION_ORIGINS)
    * @param {import('../agent/AgentSession.js').AgentSession} options.session - Session to attach
    */
   constructor(options = {}) {
     super();
     this.port = options.port || 3200;
+    this.host = options.host || DEFAULT_GATEWAY_HOST;
+    this.authToken = options.authToken || process.env.OPENAGENT_COMPANION_TOKEN || null;
+    this.allowedOrigins = normalizeOrigins(options.allowedOrigins ?? process.env.OPENAGENT_COMPANION_ORIGINS ?? '');
     this.session = options.session || null;
     this.server = null;
     this.wss = null;
@@ -46,26 +60,43 @@ export class CompanionServer extends EventEmitter {
    * Start the companion server
    */
   async start() {
+    assertSafeBinding({ host: this.host, token: this.authToken, name: 'companion server', tokenEnv: 'OPENAGENT_COMPANION_TOKEN' });
     if (!WebSocketServer) {
       throw new Error('Companion server requires the "ws" package. Install with: npm install ws');
     }
 
     return new Promise((resolve, reject) => {
       this.server = http.createServer();
-      this.wss = new WebSocketServer({ server: this.server });
+      this.wss = new WebSocketServer({
+        server: this.server,
+        verifyClient: ({ origin, req }) => this._verifyClient(origin, req),
+      });
 
       this.wss.on('connection', (ws, req) => {
         this._handleConnection(ws, req);
       });
 
-      this.server.listen(this.port, () => {
+      this.server.listen(this.port, this.host, () => {
         this._running = true;
-        console.log(`[Companion] Server started on port ${this.port}`);
+        console.log(`[Companion] Server started on ${this.host}:${this.port}`);
         resolve();
       });
 
       this.server.on('error', reject);
     });
+  }
+
+  /**
+   * Accept a WebSocket handshake? Refuses browser pages from other origins
+   * and, when a token is configured, clients that don't present it.
+   * @private
+   */
+  _verifyClient(origin, req) {
+    if (origin && !isOriginAllowed(origin, this.allowedOrigins)) return false;
+    if (!this.authToken) return true;
+    const url = new URL(req?.url || '/', 'http://localhost');
+    return bearerTokenMatches(req?.headers?.authorization, this.authToken)
+      || secretMatches(url.searchParams.get('token'), this.authToken);
   }
 
   /**
@@ -287,6 +318,7 @@ export class CompanionServer extends EventEmitter {
   getStatus() {
     return {
       running: this._running,
+      host: this.host,
       port: this.port,
       clients: this.wsSink.clientCount,
       sessionAttached: Boolean(this.session),

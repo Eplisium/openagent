@@ -11,6 +11,7 @@
 import fs from '../utils/fs-compat.js';
 import path from 'path';
 import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
 import { EnhancedSkillParser } from './EnhancedSkillParser.js';
 
@@ -106,7 +107,7 @@ export class SkillManager {
   constructor(options = {}) {
     this.workingDir = path.resolve(options.workingDir || process.cwd());
     this.openAgentDir = options.openAgentDir || path.join(this.workingDir, '.openagent');
-    this.globalSkillsDir = options.globalSkillsDir || path.join(os.homedir(), '.openagent', SKILLS_DIR);
+    this.globalSkillsDir = options.globalSkillsDir || path.join(getUserOpenAgentDir(), SKILLS_DIR);
     this.projectSkillsDir = options.projectSkillsDir || path.join(this.openAgentDir, SKILLS_DIR);
     this.verbose = options.verbose !== false;
     

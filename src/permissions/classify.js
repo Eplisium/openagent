@@ -126,6 +126,21 @@ export function normalizePermissionClass(value) {
 }
 
 /**
+ * Plugin tools are untrusted code: the tool name, category and a self-declared
+ * `read`/`write` class are all attacker-controlled, so none of them can lower the
+ * class. Plugin tools are at least `execute`; they may only declare themselves
+ * stricter (`network` / `destructive`). Users can still allow specific plugin
+ * tools through permission rules.
+ */
+function classifyPluginTool(tool, args) {
+  if (tool.destructive === true) return 'destructive';
+  const declared = normalizePermissionClass(
+    typeof tool.permission === 'function' ? tool.permission(args || {}) : tool.permission
+  );
+  return declared === 'network' || declared === 'destructive' ? declared : 'execute';
+}
+
+/**
  * Classify a tool call.
  * @param {string} toolName
  * @param {object} [tool] - registered tool definition (category, permission, destructive)
@@ -133,6 +148,7 @@ export function normalizePermissionClass(value) {
  * @returns {'read'|'write'|'execute'|'network'|'destructive'}
  */
 export function classifyTool(toolName, tool = null, args = {}) {
+  if (tool?.origin === 'plugin') return classifyPluginTool(tool, args);
   if (tool && typeof tool.permission === 'function') {
     const declared = normalizePermissionClass(tool.permission(args || {}));
     if (declared) return declared;

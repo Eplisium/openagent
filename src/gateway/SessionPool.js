@@ -46,24 +46,53 @@ export class SessionPool {
       this._cleanupTimer = null;
     }
     for (const [, entry] of this.sessions) {
-      try {
-        if (entry.session.agent) entry.session.agent.abort();
-        if (entry.session.subagentManager) entry.session.subagentManager.abort();
-      } catch { /* ignore */ }
+      this._dispose(entry);
     }
     this.sessions.clear();
+  }
+
+  /**
+   * Abort a session and release what it holds (subagents, timers, plugins).
+   * @private
+   */
+  _dispose(entry) {
+    const session = entry?.session;
+    if (!session) return;
+    try {
+      if (session.agent) session.agent.abort();
+      if (session.subagentManager) session.subagentManager.abort();
+    } catch { /* ignore */ }
+    try {
+      if (typeof session.destroy === 'function') session.destroy();
+      else if (typeof session.cleanup === 'function') session.cleanup();
+    } catch { /* ignore */ }
+  }
+
+  /**
+   * Mark a session as running a task. Busy sessions are never evicted or timed out.
+   * @param {string} sessionKey
+   * @param {boolean} busy
+   */
+  setBusy(sessionKey, busy) {
+    const entry = this.sessions.get(sessionKey);
+    if (!entry) return;
+    entry.busy = Boolean(busy);
+    entry.lastUsed = Date.now();
   }
 
   /**
    * Get or create a session for the given key
    * @param {string} sessionKey - Unique key (e.g., "discord:channel123" or "http:req-abc")
    * @param {object} sessionOptions - Options passed to AgentSession constructor if creating
+   * @param {{busy?: boolean}} [options] - busy: mark the session as running a task right away,
+   *   so a concurrent getOrCreate can't evict it before the caller starts the task
    * @returns {Promise<{session: AgentSession, created: boolean}>}
    */
-  async getOrCreate(sessionKey, sessionOptions = {}) {
+  async getOrCreate(sessionKey, sessionOptions = {}, { busy = false } = {}) {
     const existing = this.sessions.get(sessionKey);
     if (existing) {
       existing.lastUsed = Date.now();
+      if (busy) existing.busy = true;
       this._stats.hits++;
       return { session: existing.session, created: false };
     }
@@ -71,8 +100,8 @@ export class SessionPool {
     this._stats.misses++;
 
     // Evict LRU if at capacity
-    if (this.sessions.size >= this.maxSessions) {
-      this._evictLRU();
+    if (this.sessions.size >= this.maxSessions && !this._evictLRU()) {
+      throw new Error(`All ${this.maxSessions} sessions are busy; try again when a task finishes`);
     }
 
     // Create new session
@@ -85,6 +114,7 @@ export class SessionPool {
       session,
       lastUsed: Date.now(),
       created: Date.now(),
+      busy: Boolean(busy),
     });
     this._stats.created++;
 
@@ -114,10 +144,7 @@ export class SessionPool {
   async remove(sessionKey) {
     const entry = this.sessions.get(sessionKey);
     if (entry) {
-      try {
-        if (entry.session.agent) entry.session.agent.abort();
-        if (entry.session.subagentManager) entry.session.subagentManager.abort();
-      } catch { /* ignore */ }
+      this._dispose(entry);
       this.sessions.delete(sessionKey);
     }
   }
@@ -142,28 +169,25 @@ export class SessionPool {
   }
 
   /**
-   * Evict the least recently used session
+   * Evict the least recently used idle session
+   * @returns {boolean} false when every session is busy
    */
   _evictLRU() {
     let oldestKey = null;
     let oldestTime = Infinity;
 
     for (const [key, entry] of this.sessions) {
-      if (entry.lastUsed < oldestTime) {
+      if (!entry.busy && entry.lastUsed < oldestTime) {
         oldestTime = entry.lastUsed;
         oldestKey = key;
       }
     }
 
-    if (oldestKey) {
-      const entry = this.sessions.get(oldestKey);
-      try {
-        if (entry?.session.agent) entry.session.agent.abort();
-        if (entry?.session.subagentManager) entry.session.subagentManager.abort();
-      } catch { /* ignore */ }
-      this.sessions.delete(oldestKey);
-      this._stats.evicted++;
-    }
+    if (!oldestKey) return false;
+    this._dispose(this.sessions.get(oldestKey));
+    this.sessions.delete(oldestKey);
+    this._stats.evicted++;
+    return true;
   }
 
   /**
@@ -174,17 +198,13 @@ export class SessionPool {
     const toRemove = [];
 
     for (const [key, entry] of this.sessions) {
-      if (now - entry.lastUsed > this.sessionTimeoutMs) {
+      if (!entry.busy && now - entry.lastUsed > this.sessionTimeoutMs) {
         toRemove.push(key);
       }
     }
 
     for (const key of toRemove) {
-      const entry = this.sessions.get(key);
-      try {
-        if (entry?.session.agent) entry.session.agent.abort();
-        if (entry?.session.subagentManager) entry.session.subagentManager.abort();
-      } catch { /* ignore */ }
+      this._dispose(this.sessions.get(key));
       this.sessions.delete(key);
       this._stats.evicted++;
     }

@@ -179,6 +179,22 @@ export class ToolRegistry {
   }
 
   /**
+   * Remove a tool (e.g. when the plugin that registered it unloads).
+   * @param {string} name
+   * @returns {boolean} true if the tool existed
+   */
+  unregister(name) {
+    if (!this.tools.delete(name)) return false;
+    if (this._activatedSet.delete(name)) {
+      this.activatedTools = this.activatedTools.filter(toolName => toolName !== name);
+    }
+    this._cachedFunctionDefs = null;
+    this._cachedToolDefs = null;
+    this._cachedSessionDefs = null;
+    return true;
+  }
+
+  /**
    * Get a tool by name
    */
   get(name) {
@@ -241,24 +257,38 @@ export class ToolRegistry {
   /**
    * Core tool categories always sent to the LLM.
    * These are needed for basic agent operation (read, write, execute, search, git, web).
+   * Protocol management tools in these categories are the exception: see
+   * DEFERRED_TOOL_PREFIXES and isCoreTool().
    */
   static CORE_CATEGORIES = new Set(['file', 'shell', 'git', 'web', 'network']);
+
+  /**
+   * Name prefixes of protocol management tools (MCP, A2A, AG-UI). They are in the
+   * 'network' category but are deferred behind tool_search, not sent every turn.
+   */
+  static DEFERRED_TOOL_PREFIXES = ['mcp_', 'a2a_', 'agui_'];
+
+  /**
+   * Protocol tools that stay core: what the model needs to use MCP servers that
+   * are already connected (e.g. auto-connected at startup).
+   */
+  static CORE_TOOL_NAMES = new Set(['mcp_list_connections', 'mcp_list_tools', 'mcp_call_tool']);
 
   /**
    * Get tool definitions filtered to only the specified categories.
    * Used by the agent to send only relevant tool definitions per request,
    * reducing prompt token usage by 50-70%.
    *
-   * @param {Set<string>} categories - Categories to include (always includes CORE_CATEGORIES)
+   * @param {Iterable<string>} categories - Categories to include on top of the core tools (see isCoreTool)
    * @returns {Array<Object>} Filtered tool definitions
    */
   getToolDefinitionsForCategories(categories) {
-    // Always include core categories
-    const activeCategories = new Set([...ToolRegistry.CORE_CATEGORIES, ...categories]);
+    // Core tools are always included
+    const requested = new Set(categories);
     
     const defs = [];
-    for (const [_name, tool] of this.tools) {
-      if (tool.enabled !== false && activeCategories.has(tool.category || 'general')) {
+    for (const [name, tool] of this.tools) {
+      if (tool.enabled !== false && (this.isCoreTool(name) || requested.has(tool.category || 'general'))) {
         defs.push({
           name: tool.name,
           description: tool.description,
@@ -314,14 +344,17 @@ export class ToolRegistry {
   }
 
   /**
-   * Whether a tool is core (always sent to the LLM).
+   * Whether a tool is core (always sent to the LLM): `core: true`, a
+   * CORE_TOOL_NAMES entry, or a CORE_CATEGORIES tool without a deferred prefix.
    * @param {string} toolName
    * @returns {boolean}
    */
   isCoreTool(toolName) {
     const tool = this.tools.get(toolName);
     if (!tool) return false;
-    return tool.core === true || ToolRegistry.CORE_CATEGORIES.has(tool.category || 'general');
+    if (tool.core === true || ToolRegistry.CORE_TOOL_NAMES.has(toolName)) return true;
+    if (ToolRegistry.DEFERRED_TOOL_PREFIXES.some(prefix => toolName.startsWith(prefix))) return false;
+    return ToolRegistry.CORE_CATEGORIES.has(tool.category || 'general');
   }
 
   /**

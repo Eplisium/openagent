@@ -120,6 +120,7 @@ export function adoptLoadedSession(cli, loaded) {
     if (meta.sessionStartTime) cli.sessionStartTime = meta.sessionStartTime;
     if (meta.taskCount != null) cli.taskCount = meta.taskCount;
   }
+  cli.onSessionChange?.(loaded);
   return loaded;
 }
 

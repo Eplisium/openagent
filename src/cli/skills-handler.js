@@ -17,6 +17,7 @@ import chalk from '../utils/chalk-compat.js';
 import fs from '../utils/fs-compat.js';
 import path from 'path';
 import os from 'os';
+import { getUserOpenAgentDir } from '../paths.js';
 import { SkillManager } from '../skills/SkillManager.js';
 import { SkillRegistry } from '../skills/SkillRegistry.js';
 import { EnhancedSkillParser } from '../skills/EnhancedSkillParser.js';
@@ -30,7 +31,7 @@ const SKILL_FILE = 'SKILL.md';
 function getSkillDirs(workingDir) {
   const openAgentDir = path.join(workingDir, '.openagent');
   return {
-    global: path.join(os.homedir(), '.openagent', SKILLS_DIR),
+    global: path.join(getUserOpenAgentDir(), SKILLS_DIR),
     project: path.join(openAgentDir, SKILLS_DIR),
   };
 }

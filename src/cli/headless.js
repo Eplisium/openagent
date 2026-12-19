@@ -37,6 +37,7 @@ const VALUE_FLAGS = new Map([
   ['--disallowedTools', 'disallowedTools'],
   ['--cwd', 'cwd'],
   ['--port', 'port'],
+  ['--host', 'host'],
   ['--channels', 'channels'],
 ]);
 
@@ -47,6 +48,7 @@ const BOOL_FLAGS = new Map([
   ['--quiet', 'quiet'],
   ['-q', 'quiet'],
   ['--full-access', 'fullAccess'],
+  ['--trust-project', 'trustProject'],
   ['--daemon', 'daemon'],
   ['--companion', 'companion'],
   ['--perf', 'perf'],
@@ -91,9 +93,9 @@ export function splitToolRules(value) {
  *   print: boolean, prompt: string|null, outputFormat: string, maxTurns: number|null,
  *   model: string|null, permissionMode: string|null, allowedTools: string[],
  *   disallowedTools: string[], continue: boolean, resume: true|string|null,
- *   cwd: string|null, quiet: boolean, fullAccess: boolean, daemon: boolean,
- *   companion: boolean, perf: boolean, help: boolean, version: boolean,
- *   port: string|null, channels: string|null, subcommand: string|null,
+ *   cwd: string|null, quiet: boolean, fullAccess: boolean, trustProject: boolean,
+ *   daemon: boolean, companion: boolean, perf: boolean, help: boolean, version: boolean,
+ *   port: string|null, host: string|null, channels: string|null, subcommand: string|null,
  *   subcommandArgs: string[], positionals: string[], errors: string[]
  * }}
  */
@@ -112,12 +114,14 @@ export function parseCliArgs(argv = []) {
     cwd: null,
     quiet: false,
     fullAccess: false,
+    trustProject: false,
     daemon: false,
     companion: false,
     perf: false,
     help: false,
     version: false,
     port: null,
+    host: null,
     channels: null,
     subcommand: null,
     subcommandArgs: [],
@@ -684,6 +688,15 @@ export async function runHeadless(parsed, deps = {}) {
       return await finishWithError('No prompt provided. Pass -p "<prompt>" or pipe input via stdin.', EXIT_BAD_ARGS);
     }
 
+    // Project config that runs code or widens permissions needs a trusted folder
+    const trust = await import('../permissions/trust.js');
+    if (parsed.trustProject) trust.trustFolderForSession(workingDir);
+    const projectTrusted = trust.isFolderTrusted(workingDir, { env });
+    if (!projectTrusted) {
+      const ignored = trust.findProjectConfig(workingDir);
+      if (ignored.length > 0) io.errAlways(`openagent: ${trust.formatUntrustedNotice(workingDir, ignored)}\n`);
+    }
+
     const config = (await loadConfig()) || {};
     const permissionMode = resolvePermissionMode(parsed, { headless: true });
     const allowFullAccess = permissionMode === 'auto' || env.OPENAGENT_FULL_ACCESS === 'true';
@@ -724,6 +737,7 @@ export async function runHeadless(parsed, deps = {}) {
       allowedTools: Array.isArray(parsed.allowedTools) ? parsed.allowedTools : [],
       disallowedTools: Array.isArray(parsed.disallowedTools) ? parsed.disallowedTools : [],
       onApprovalRequest,
+      projectTrusted,
       headless: true,
       ...(parsed.maxTurns && { maxIterations: parsed.maxTurns }),
     };

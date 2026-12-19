@@ -188,7 +188,7 @@ export const CONFIG = {
   // 🚀 Gateway Daemon
   // ═══════════════════════════════════════════════════════════════
   GATEWAY_PORT: parseInt(process.env.GATEWAY_PORT, 10) || 3000,
-  GATEWAY_HOST: process.env.GATEWAY_HOST || '0.0.0.0',
+  GATEWAY_HOST: process.env.GATEWAY_HOST || '127.0.0.1', // other addresses need GATEWAY_AUTH_TOKEN
   GATEWAY_MAX_SESSIONS: parseInt(process.env.GATEWAY_MAX_SESSIONS, 10) || 10,
   GATEWAY_SESSION_TIMEOUT_MS: parseInt(process.env.GATEWAY_SESSION_TIMEOUT_MS, 10) || 30 * 60 * 1000,
   GATEWAY_AUTH_TOKEN: process.env.GATEWAY_AUTH_TOKEN || null,

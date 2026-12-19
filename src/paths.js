@@ -17,6 +17,16 @@ export function getOpenAgentHome(workingDir, openAgentDir) {
   return path.resolve(openAgentDir || path.join(root, OPENAGENT_HOME_DIRNAME));
 }
 
+/**
+ * The user-level OpenAgent directory: `$OPENAGENT_HOME` when set, otherwise
+ * `~/.openagent`. Resolved on every call so tests and embedders can redirect it.
+ * @returns {string}
+ */
+export function getUserOpenAgentDir() {
+  const override = process.env.OPENAGENT_HOME;
+  return override ? path.resolve(override) : path.join(os.homedir(), OPENAGENT_HOME_DIRNAME);
+}
+
 export function getLegacyTaskStateDir(workingDir) {
   return path.join(path.resolve(workingDir || process.cwd()), LEGACY_TASK_STATE_DIRNAME);
 }

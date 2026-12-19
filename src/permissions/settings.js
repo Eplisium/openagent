@@ -3,7 +3,10 @@
  *
  * Sources (later ones are lower priority for scalar values; lists are merged):
  *   project: <workingDir>/.openagent/settings.json
- *   user:    ~/.openagent/settings.json
+ *   user:    ~/.openagent/settings.json (or $OPENAGENT_HOME/settings.json)
+ *
+ * Project allow rules, defaultMode and hooks only apply in trusted folders
+ * (see trust.js); project deny/ask rules always apply.
  *
  * Shape (Claude-Code compatible):
  * {
@@ -14,8 +17,8 @@
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { getUserOpenAgentDir } from '../paths.js';
 
 export const SETTINGS_DIR_NAME = '.openagent';
 export const SETTINGS_FILE_NAME = 'settings.json';
@@ -25,9 +28,11 @@ export function getProjectSettingsPath(workingDir) {
   return path.join(path.resolve(workingDir || process.cwd()), SETTINGS_DIR_NAME, SETTINGS_FILE_NAME);
 }
 
-/** Path of the user-level settings file. */
+/** Path of the user-level settings file (`homeDir` overrides the user's home folder). */
 export function getUserSettingsPath(homeDir) {
-  return path.join(homeDir || os.homedir(), SETTINGS_DIR_NAME, SETTINGS_FILE_NAME);
+  return homeDir
+    ? path.join(homeDir, SETTINGS_DIR_NAME, SETTINGS_FILE_NAME)
+    : path.join(getUserOpenAgentDir(), SETTINGS_FILE_NAME);
 }
 
 /**
@@ -88,18 +93,22 @@ function toStringList(value) {
 /**
  * Merge permission sections from loaded settings.
  * @param {{project: object|null, user: object|null}} loaded
+ * @param {{trustProject?: boolean}} [options] - untrusted projects only contribute deny/ask rules
  * @returns {{allow: string[], deny: string[], ask: string[], defaultMode: string|null}}
  */
-export function mergePermissionSettings(loaded) {
-  const sources = [loaded?.project?.permissions, loaded?.user?.permissions].filter(Boolean);
+export function mergePermissionSettings(loaded, { trustProject = true } = {}) {
+  const sources = [
+    loaded?.project?.permissions && { perms: loaded.project.permissions, trusted: trustProject },
+    loaded?.user?.permissions && { perms: loaded.user.permissions, trusted: true },
+  ].filter(Boolean);
   const out = { allow: [], deny: [], ask: [], defaultMode: null };
-  for (const src of sources) {
-    for (const key of ['allow', 'deny', 'ask']) {
-      for (const rule of toStringList(src[key])) {
+  for (const { perms, trusted } of sources) {
+    for (const key of trusted ? ['allow', 'deny', 'ask'] : ['deny', 'ask']) {
+      for (const rule of toStringList(perms[key])) {
         if (!out[key].includes(rule)) out[key].push(rule);
       }
     }
-    if (!out.defaultMode && typeof src.defaultMode === 'string') out.defaultMode = src.defaultMode;
+    if (trusted && !out.defaultMode && typeof perms.defaultMode === 'string') out.defaultMode = perms.defaultMode;
   }
   return out;
 }

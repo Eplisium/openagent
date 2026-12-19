@@ -3,6 +3,8 @@
  * Base class for all OpenAgent plugins
  */
 
+import path from 'path';
+
 /**
  * Base plugin class that all plugins should extend
  */
@@ -132,7 +134,7 @@ export class Plugin {
    * @returns {string}
    */
   getPath(filename = '') {
-    return this.pluginPath ? require('path').join(this.pluginPath, filename) : '';
+    return this.pluginPath ? path.join(this.pluginPath, filename) : '';
   }
 
   /**
