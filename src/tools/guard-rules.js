@@ -107,12 +107,56 @@ function commandOf(args) {
   return args && typeof args.command === 'string' ? args.command : null;
 }
 
-/** Path-like argument values of a call. */
+/** Keys whose string values are filesystem paths. */
+const PATH_ARG_KEYS = new Set(['path', 'filePath', 'file_path', 'destination', 'target', 'source']);
+
+/** Keys whose array values carry paths as bare strings (e.g. paths: [...], files: [...]). */
+const PATH_LIST_KEYS = new Set(['paths', 'files']);
+
+/** Maximum nesting depth pathsOf() walks before giving up. */
+const MAX_PATH_DEPTH = 4;
+
+/**
+ * Path-like argument values of a call, including paths nested inside arrays
+ * and objects (e.g. edits: [{ path }], changes: [{ file_path }], files: ['...']).
+ * The walk is depth-limited so cyclic argument structures cannot recurse forever.
+ */
 function pathsOf(args) {
   if (!args || typeof args !== 'object') return [];
-  return ['path', 'filePath', 'file_path', 'destination', 'target', 'source']
-    .map(k => args[k])
-    .filter(v => typeof v === 'string' && v);
+  const found = [];
+  const seen = new Set();
+
+  const add = (value) => {
+    if (typeof value !== 'string' || !value || seen.has(value)) return;
+    seen.add(value);
+    found.push(value);
+  };
+
+  const walk = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > MAX_PATH_DEPTH) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (PATH_ARG_KEYS.has(key)) {
+        if (typeof value === 'string') add(value);
+        else if (value && typeof value === 'object') walk(value, depth + 1);
+        continue;
+      }
+      if (PATH_LIST_KEYS.has(key) && Array.isArray(value)) {
+        for (const item of value) {
+          if (typeof item === 'string') add(item);
+          else walk(item, depth + 1);
+        }
+        continue;
+      }
+      if (value && typeof value === 'object') walk(value, depth + 1);
+    }
+  };
+
+  walk(args, 0);
+  return found;
 }
 
 /**

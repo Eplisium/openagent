@@ -101,6 +101,7 @@ export async function createAgent(options = {}) {
   const { createShellTools } = await import('./tools/shellTools.js');
   const { webTools } = await import('./tools/webTools.js');
   const { createGitTools } = await import('./tools/gitTools.js');
+  const { PermissionEngine } = await import('./permissions/PermissionEngine.js');
 
   const workingDir = options.workingDir || process.cwd();
   const workspaceDir = options.workspaceDir || null;
@@ -117,6 +118,19 @@ export async function createAgent(options = {}) {
     ...webTools,
     ...createGitTools({ baseDir: workingDir, workspaceDir }),
   ]);
+
+  // Attach the permission engine so modes, allow/deny rules and guard-rules
+  // hard denies (e.g. `rm -rf /`, writes to system paths) apply to programmatic
+  // callers too — not only to AgentSession.
+  const permissionEngine = new PermissionEngine({
+    workingDir,
+    mode: options.permissionMode || (allowFullAccess ? 'auto' : 'accept-edits'),
+    allowedTools: options.allowedTools,
+    disallowedTools: options.disallowedTools,
+    projectTrusted: options.projectTrusted,
+    onApprovalRequest: options.onApprovalRequest,
+  });
+  registry.setPermissionEngine(permissionEngine);
   
   return new Agent({
     tools: registry,

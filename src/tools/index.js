@@ -32,6 +32,7 @@ import { createA2ATools as _createA2ATools } from './a2aTools.js';
 import { createAGUITools as _createAGUITools } from './aguiTools.js';
 import { createGraphTools as _createGraphTools } from './graphTools.js';
 import { createAdvancedEditTools as _createAdvancedEditTools } from './advancedEditTools.js';
+import { PermissionEngine as _PermissionEngine } from '../permissions/PermissionEngine.js';
 
 /**
  * Create a fully-configured tool registry
@@ -55,6 +56,25 @@ export function createDefaultRegistry(options = {}) {
   
   if (options.permissions) {
     registry.setPermissions(options.permissions);
+  }
+
+  // Attach a PermissionEngine so modes, allow/deny rules and guard-rules hard
+  // denies apply to programmatic registries too (an explicit engine passed in
+  // options wins).
+  if (options.permissionEngine !== undefined) {
+    registry.setPermissionEngine(options.permissionEngine);
+  } else if (!options.skipPermissionEngine) {
+    const workingDir = options.workingDir || options.baseDir || process.cwd();
+    const allowFullAccess = options.allowFullAccess === true || options.permissions?.allowFullAccess === true;
+    const engine = new _PermissionEngine({
+      workingDir,
+      mode: options.permissionMode || (allowFullAccess ? 'auto' : 'accept-edits'),
+      allowedTools: options.allowedTools,
+      disallowedTools: options.disallowedTools,
+      projectTrusted: options.projectTrusted,
+      onApprovalRequest: options.onApprovalRequest,
+    });
+    registry.setPermissionEngine(engine);
   }
   
   return registry;
