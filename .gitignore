@@ -50,6 +50,7 @@ docs/*
 !docs/HEADLESS.md
 !docs/PROVIDERS.md
 !docs/COMMANDS_AND_AGENTS.md
+!docs/CHANGELOG.md
 
 # Tooling cache
 .eslintcache

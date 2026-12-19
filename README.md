@@ -139,15 +139,18 @@ Includes circuit breaker, stall detection, no-action trap detection, and automat
 
 ### 🛠️ Built-in Tools
 
+144 tools across 20 categories are defined in `src/`. A default session registers the core set; browser, canvas and checkpoint tools are not registered by default.
+
 | Category | Tools |
 |----------|-------|
 | **File Operations** (15) | `read_file`, `read_files`, `write_file`, `edit_file`, `list_directory`, `search_in_files`, `get_file_info`, `read_image`, `search_and_replace`, `find_files`, `diff_files`, `preview_edit`, `move_file`, `delete_file`, `file_tree` |
 | **Shell Execution** (4) | `exec`, `exec_background`, `process_status`, `system_info` |
 | **Web Access** (3) | `web_search`, `read_webpage`, `fetch_url` |
-| **Git Operations** (9) | `git_status`, `git_log`, `git_diff`, `git_add`, `git_commit`, `git_push`, `git_pull`, `git_branch`, `git_info` |
+| **Research** (2) | `research_query`, `deep_research` |
+| **Git Operations** (13) | `git_status`, `git_log`, `git_diff`, `git_add`, `git_commit`, `git_push`, `git_pull`, `git_branch`, `git_info`, `git_init`, `git_clone`, `git_remote`, `git_stash` |
 | **Subagent Delegation** (14) | `delegate_task`, `delegate_parallel`, `delegate_with_synthesis`, `delegate_pipeline`, `delegate_background`, `delegate_fanout`, `get_background_result`, `await_background`, `list_background_tasks`, `subagent_status`, `send_subagent_message`, `get_subagent_messages`, `set_shared_context`, `get_shared_context` |
 | **Advanced Editing** (5) | `apply_patch`, `write_file_blocks`, `multi_edit`, `generate_diff`, `detect_indent` |
-| **Memory** (5) | `save_memory`, `get_memory`, `init_memory`, `validate_memory`, `check_retrieval` |
+| **Memory** (6) | `save_memory`, `get_memory`, `init_memory`, `validate_memory`, `check_retrieval`, `session_search` |
 | **Skills** (3) | `use_skill`, `list_skills`, `create_skill` |
 | **Task Management** (8) | `initialize_task`, `create_feature_list`, `get_next_feature`, `complete_feature`, `fail_feature`, `get_task_status`, `get_progress_report`, `save_session_progress` |
 | **MCP** (10) | `mcp_connect`, `mcp_auth`, `mcp_list_tools`, `mcp_call_tool`, `mcp_disconnect`, `mcp_list_connections`, `mcp_save_server`, `mcp_remove_server`, `mcp_list_servers`, `mcp_connect_all` |
@@ -159,6 +162,7 @@ Includes circuit breaker, stall detection, no-action trap detection, and automat
 | **Canvas** (5) | `canvas_draw`, `canvas_image`, `canvas_clear`, `canvas_layout`, `canvas_markdown` |
 | **Checkpoints** (7) | `checkpoint_save`, `checkpoint_list`, `checkpoint_restore`, `checkpoint_diff`, `checkpoint_delete`, `checkpoint_status`, `checkpoint_is_git` |
 | **Plugins** (6) | `plugin_list`, `plugin_info`, `plugin_reload`, `plugin_load`, `plugin_unload`, `plugin_discover` |
+| **Meta** (1) | `exit_plan_mode` |
 
 ### 🤝 Subagent Delegation System
 
@@ -350,7 +354,7 @@ openagent/
 │   │   ├── ConversationManager.js # Multi-turn tracking
 │   │   ├── FunctionTool.js       # Tool wrapping
 │   │   └── UserProxyAgent.js     # Human-in-the-loop agent
-│   ├── tools/                    # Built-in tools (136)
+│   ├── tools/                    # Built-in tools (137)
 │   │   ├── ToolRegistry.js       # Tool registration & permissions
 │   │   ├── ToolGuard.js          # Safety guardrails
 │   │   ├── fileTools.js          # File operations (15 tools)
@@ -426,9 +430,11 @@ openagent/
 │   │   ├── templates.js          # Workflow templates
 │   │   ├── skills-handler.js     # Skills CLI handler (list/create/remove/transfer)
 │   │   └── terminal.js           # Terminal capabilities
-│   ├── cli.js                    # CLI entry point (42KB)
+│   ├── prompts/                  # System prompt template
+│   │   └── agent-system.md       # Loaded by AgentSession
+│   ├── cli.js                    # CLI entry point (71KB)
 │   ├── index.js                  # Library entry point
-│   ├── config.js                 # Configuration (170+ settings)
+│   ├── config.js                 # Configuration (86 settings)
 │   ├── OpenRouterClient.js       # API client (undici)
 │   ├── ModelBrowser.js           # Interactive model browser
 │   ├── inputHandler.js           # Input processing & drag-drop
@@ -451,8 +457,7 @@ openagent/
 │   └── ...
 ├── plugins/                      # Built-in plugins
 │   └── hello-world/              # Example plugin
-├── prompts/                      # Prompt templates
-│   └── agent-system.md           # System prompt template
+├── prompts/                      # Design & planning prompt drafts (not loaded at runtime)
 ├── fonts/                        # ASCII art fonts
 ├── package.json
 ├── vitest.config.js
@@ -585,14 +590,14 @@ const result = await runTeam('code-team', 'Review src/agent/Agent.js for issues'
 
 | Metric | Value |
 |--------|-------|
-| **Dependencies** | 15 production, 3 dev |
+| **Dependencies** | 27 production, 4 dev, 1 optional |
 | **Model Support** | 400+ AI models via OpenRouter |
 | **Cross-Platform** | Windows, macOS, Linux, WSL |
 | **Skill Templates** | 4 types (Basic, Tool, Workflow, Agent) |
-| **Built-in Tools** | 136 across 17 categories |
+| **Built-in Tools** | 144 across 20 categories |
 | **Protocols** | MCP, A2A, AG-UI |
-| **Source Files** | 136 source files, ~1.4MB |
-| **Test Coverage** | 137+ tests (Vitest) |
+| **Source Files** | 162 source files, ~2.0MB |
+| **Test Coverage** | 518 tests in 40 files (Vitest) |
 
 ---
 
@@ -688,13 +693,13 @@ OpenAgent follows the same architecture principles as Claude Code and Codex:
 npm test
 
 # Run unit tests only
-npm run test:unit
+npx vitest run tests/unit
 
 # Watch mode
 npm run test:watch
 ```
 
-Tests use [Vitest](https://vitest.dev/) with 137+ tests covering:
+Tests use [Vitest](https://vitest.dev/) with 518 tests in 40 files covering:
 - Tool registry & permissions
 - Skill management & registry
 - Platform detection
