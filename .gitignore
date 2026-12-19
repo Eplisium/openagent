@@ -43,8 +43,13 @@ coverage/
 # Build
 dist/
 build/
-docs/
 fonts/
+
+# Docs: local reports stay out of git; feature docs the CLI and README point to are kept
+docs/*
+!docs/HEADLESS.md
+!docs/PROVIDERS.md
+!docs/COMMANDS_AND_AGENTS.md
 
 # Tooling cache
 .eslintcache

@@ -3,8 +3,8 @@
 > Production-grade AI agent with 400+ models, comprehensive Skills System, cross-platform support, and powerful CLI. On par with Cursor, OpenClaw, and Claude Code.
 
 [![OpenRouter](https://img.shields.io/badge/OpenRouter-API-00D9FF?style=for-the-badge)](https://openrouter.ai)
-[![Node.js](https://img.shields.io/badge/Node.js-18+-339933?style=for-the-badge&logo=node.js)](https://nodejs.org)
-[![License](https://img.shields.io/badge/License-MIT-FF006E?style=for-the-badge)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-22+-339933?style=for-the-badge&logo=node.js)](https://nodejs.org)
+[![License](https://img.shields.io/badge/License-MIT--NC-FF006E?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL-333)](https://github.com/Eplisium/openagent)
 
 ---
@@ -239,8 +239,11 @@ Deterministic rules that fire at specific lifecycle points (inspired by Claude C
 - **PreToolUse** — Run before a tool executes (validation, blocking)
 - **PostToolUse** — Run after a tool executes (formatting, logging)
 - **Stop** — Run when agent stops (cleanup, notifications)
+- Also `UserPromptSubmit`, `SessionStart`, `PreCompact`, `Notification` and `SubagentStop`
 
-Hooks are MANDATORY — the agent cannot override them. Configured in `.openagent/hooks.json`.
+Hooks are MANDATORY — the agent cannot override them. Configured in the `hooks` section of
+`~/.openagent/settings.json` or `.openagent/settings.json` (the older `.openagent/hooks.json`
+still works). A project's hooks only run once you trust its folder.
 
 ### 🔌 Plugin System
 
@@ -248,6 +251,31 @@ Extend OpenAgent with plugins:
 - **PluginManager** — Load, unload, and manage plugin lifecycle
 - **PluginManifest** — Validate plugin metadata and dependencies
 - **HookManager** — Register hooks for lifecycle events
+
+Plugins load from `~/.openagent/plugins/` and, in trusted folders, `.openagent/plugins/`. Their
+`onAgentStart` and `onTaskComplete` hooks fire around each task. The permission system treats
+plugin tools like shell commands (at least `execute`), so they need approval unless a rule
+allows them.
+
+### 🛡️ Folder Trust
+
+A cloned repository can ship `.openagent` config that runs code or loosens permissions: allow
+rules, `defaultMode` and hooks in `settings.json`, `hooks.json`, `providers.json` and plugins.
+OpenAgent ignores that config until you trust the folder. The CLI asks once (no / this session /
+remember). Headless runs and the daemon never ask: they skip it unless the folder is remembered,
+you pass `--trust-project`, or `OPENAGENT_TRUST_PROJECT=1` is set. Remembered folders (and their
+subfolders) are saved in `~/.openagent/trusted-folders.json`. Deny and ask rules always apply.
+
+### 🛰️ Gateway Daemon
+
+`openagent --daemon` serves the agent over HTTP on `127.0.0.1:3000`: `POST /api/task` with
+`{ "message", "sessionId"? }`, and `GET /api/events?sessionId=<id>` streams that session's events
+(`sessionId=*` streams all of them). Binding another address (`--host` / `GATEWAY_HOST`)
+requires `GATEWAY_AUTH_TOKEN`, and browsers can only call it from origins listed in
+`GATEWAY_CORS_ORIGINS`. Nobody is there to answer approval prompts, so daemon sessions run in
+`accept-edits` and anything that would need approval is denied. `--companion` (WebSocket, port
+3200) needs the optional `ws` package and follows the same rules with
+`OPENAGENT_COMPANION_TOKEN` / `OPENAGENT_COMPANION_ORIGINS`.
 
 ---
 
@@ -375,9 +403,9 @@ openagent/
 │   │   ├── Plugin.js             # Plugin base class
 │   │   └── PluginManifest.js     # Manifest validation
 │   ├── hooks/                    # Lifecycle hooks
-│   │   └── HookManager.js        # PreToolUse, PostToolUse, Stop
-│   ├── cli/                      # CLI modules
-│   │   ├── commands.js           # Command registry & aliases
+│   │   └── HookManager.js        # PreToolUse, PostToolUse, Stop, ...
+│   ├── permissions/              # Permission modes, rules & folder trust
+│   ├── gateway/                  # Daemon (HTTP/SSE), companion server & their security
 │   ├── cli/                      # CLI modules
 │   │   ├── commands.js           # Command registry & aliases
 │   │   ├── constants.js          # Templates & health checks
@@ -412,7 +440,7 @@ openagent/
 ├── tests/
 │   ├── unit/                     # Unit tests
 │   └── ui/                       # UI component tests
-├── docs/                         # Documentation (36 files)
+├── docs/                         # Headless mode, providers, commands & agents
 ├── examples/                     # Usage examples
 │   ├── graphs/                   # Workflow graph examples
 │   ├── demo.js                   # Basic demo
@@ -640,7 +668,14 @@ OpenAgent follows the same architecture principles as Claude Code and Codex:
 | `CACHE_TTL_MS` | Cache duration | `600000` (10 min) |
 | `DAILY_BUDGET_USD` | Daily spending limit | `50.00` |
 | `MAX_COST_PER_REQUEST_USD` | Per-request cost cap | `1.00` |
-| `OPENAGENT_HOME` | Override config directory | `~/.openagent` |
+| `OPENAGENT_HOME` | Override config directory (settings, MCP servers, trusted folders, plugins, history) | `~/.openagent` |
+| `OPENAGENT_TRUST_PROJECT` | Apply the folder's `.openagent` config without asking (same as `--trust-project`) | unset |
+| `GATEWAY_HOST` | Daemon bind address | `127.0.0.1` |
+| `GATEWAY_PORT` | Daemon port | `3000` |
+| `GATEWAY_AUTH_TOKEN` | Daemon bearer token (required off loopback) | unset |
+| `GATEWAY_CORS_ORIGINS` | Browser origins allowed to call the daemon (comma-separated) | none |
+| `OPENAGENT_COMPANION_TOKEN` | Companion server token (required off loopback) | unset |
+| `OPENAGENT_COMPANION_ORIGINS` | Browser origins allowed to connect to the companion server | none |
 | `LOG_LEVEL` | Logging verbosity | `info` |
 | `CIRCUIT_BREAKER_THRESHOLD` | Consecutive failures before trip | `3` |
 
@@ -681,7 +716,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code style, and PR
 
 ## 📄 License
 
-MIT License - Feel free to use in your projects!
+MIT License — Non-Commercial (MIT-NC): free for personal, educational, open-source and
+non-profit use; commercial use is not allowed. See [LICENSE](LICENSE) for the full terms.
 
 ---
 
