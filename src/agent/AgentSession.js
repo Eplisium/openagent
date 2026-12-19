@@ -13,6 +13,7 @@ import { TaskManager } from './TaskManager.js';
 import { WorkspaceManager } from './WorkspaceManager.js';
 import { ToolRegistry } from '../tools/ToolRegistry.js';
 import { createFileTools } from '../tools/fileTools.js';
+import { createAdvancedEditTools } from '../tools/advancedEditTools.js';
 import { createShellTools } from '../tools/shellTools.js';
 import { webTools } from '../tools/webTools.js';
 import { createGitTools } from '../tools/gitTools.js';
@@ -28,7 +29,7 @@ import { createMemoryTools } from '../tools/memoryTools.js';
 import { createSessionHistoryTools } from '../tools/sessionHistoryTools.js';
 import { createSkillTools } from '../tools/skillTools.js';
 import { createMcpTools, autoConnectServers } from '../tools/mcpTools.js';
-import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 // Protocol tool factories stay static: their definitions must be registered synchronously
 // in the constructor. Their heavy protocol servers/clients (protocols/a2a.js, protocols/agui.js)
 // are lazy-loaded inside each tool's execute().
@@ -162,6 +163,7 @@ export class AgentSession {
     this.toolRegistry = new ToolRegistry({ permissions: this.permissions });
     this.toolRegistry.registerAll([
       ...createFileTools(toolPathOptions),
+      ...createAdvancedEditTools(toolPathOptions),
       ...createShellTools(toolPathOptions),
       ...webTools,
       ...createGitTools(toolPathOptions),
@@ -205,10 +207,10 @@ export class AgentSession {
     // Auto-connect saved MCP servers (non-blocking — never awaited by the constructor)
     autoConnectServers().then(({ connected, total }) => {
       if (connected > 0) {
-        console.log(chalk.cyan(`[MCP] Auto-connected ${connected}/${total} servers`));
+        logger.info(`[MCP] Auto-connected ${connected}/${total} servers`, { connected, total });
       }
     }).catch((err) => {
-      console.warn(chalk.yellow(`[MCP] Auto-connect failed: ${err?.message || err}`));
+      logger.warn(`[MCP] Auto-connect failed: ${err?.message || err}`);
     });
 
     // Initialize memory manager
@@ -314,8 +316,8 @@ export class AgentSession {
     // User plugins (~/.openagent/plugins) always load; project plugins
     // (<project>/.openagent/plugins) only in trusted folders. Plugin tools are
     // stamped origin:'plugin', so they never classify below `execute` and can't
-    // replace the built-in tools registered above. Loading is async; run() and
-    // runStream() wait for it before the first model call.
+    // replace the built-in tools registered above. Loading is async; run()
+    // waits for it before the first model call.
     this.pluginManager = new PluginManager({
       pluginDirs: this._pluginDirs(),
       toolRegistry: this.toolRegistry,
@@ -325,14 +327,14 @@ export class AgentSession {
     this._pluginsReady = options.loadPlugins === false
       ? Promise.resolve()
       : this.pluginManager.loadAll().then(({ failed }) => {
-        for (const { name, error } of failed) console.warn(chalk.yellow(`[Plugin] ${name} failed to load: ${error}`));
+        for (const { name, error } of failed) logger.warn(`[Plugin] ${name} failed to load: ${error}`, { plugin: name });
       }).catch((err) => {
-        console.warn(chalk.yellow(`[Plugin] Loading plugins failed: ${err?.message || err}`));
+        logger.warn(`[Plugin] Loading plugins failed: ${err?.message || err}`);
       });
 
     // ─── Self-Improvement Layer (Outcome Tracking + Prompt Evolution) ──
     // Modules are lazy-loaded and data is loaded async (don't block constructor).
-    // run()/runStream() await _initPromise before touching these.
+    // run() awaits _initPromise before touching these.
     /** @type {import('./OutcomeTracker.js').OutcomeTracker|null} */
     this.outcomeTracker = null;
     /** @type {import('./PromptEvolutionEngine.js').PromptEvolutionEngine|null} */
@@ -361,7 +363,7 @@ export class AgentSession {
         this.promptEvolution.load(),
       ]);
     } catch (err) {
-      console.warn('[AgentSession] Self-improvement init warning:', err.message);
+      logger.warn('[AgentSession] Self-improvement init warning:', { error: err.message });
     }
   }
 
@@ -382,7 +384,7 @@ export class AgentSession {
     if (!this.pluginManager?.hasHooks(hookName)) return [];
     const results = await this.pluginManager.runHook(hookName, payload);
     for (const r of results) {
-      if (!r.success) console.warn(chalk.yellow(`[Plugin] ${r.plugin || 'plugin'} ${hookName} hook failed: ${r.error}`));
+      if (!r.success) logger.warn(`[Plugin] ${r.plugin || 'plugin'} ${hookName} hook failed: ${r.error}`, { plugin: r.plugin });
     }
     return results;
   }
@@ -695,7 +697,7 @@ export class AgentSession {
       memoryContext = await this.memoryManager.getContext(); 
     } catch (err) {
       // Log memory context loading errors but don't fail the whole prompt
-      console.warn('[AgentSession] Failed to load memory context:', err.message);
+      logger.warn('[AgentSession] Failed to load memory context:', { error: err.message });
     }
     let skillContext = '';
     try {
@@ -705,7 +707,7 @@ export class AgentSession {
       }
     } catch (err) {
       // Log skill context loading errors but don't fail the whole prompt
-      console.warn('[AgentSession] Failed to load skill context:', err.message);
+      logger.warn('[AgentSession] Failed to load skill context:', { error: err.message });
     }
     return this.buildSystemPrompt(memoryContext, skillContext);
   }
@@ -822,35 +824,6 @@ export class AgentSession {
         failureReason: error.message,
       });
 
-      throw error;
-    }
-  }
-
-  /**
-   * Run with streaming
-   */
-  async *runStream(task) {
-    if (this._initPromise) await this._initPromise;
-    await this._pluginsReady;
-
-    await this.prepareTaskWorkspace(task);
-    this.metadata.updated = new Date().toISOString();
-    this.metadata.lastTask = task.substring(0, 100);
-
-    await this.hookManager.load();
-    await this._runPromptHooks(task);
-    await this._runPluginHook('onAgentStart', this._pluginStartPayload(task));
-    await this._prepareRunContext(task);
-
-    try {
-      for await (const chunk of this.agent.runStream(task)) {
-        yield chunk;
-      }
-      await this.hookManager.runStop({ reason: 'task_complete', task });
-      await this._runPluginHook('onTaskComplete', { success: true, task, sessionId: this.sessionId });
-    } catch (error) {
-      await this.hookManager.runStop({ reason: 'error', error: error.message });
-      await this._runPluginHook('onTaskComplete', { success: false, task, sessionId: this.sessionId, error: error.message });
       throw error;
     }
   }

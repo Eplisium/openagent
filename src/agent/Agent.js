@@ -1336,6 +1336,73 @@ Use list_directory for deeper exploration of specific directories.`;
   }
 
   /**
+   * Evaluate the per-iteration loop guards shared by the streaming and
+   * non-streaming loops. Stop conditions are checked in priority order; the
+   * non-fatal [System] nudges (file/pattern stall, tool-type monotony) are
+   * pushed to the conversation as they are detected.
+   *
+   * @param {number} startTime - run start timestamp, for the runtime limit
+   * @returns {Promise<{stop: true, reason: string} | {stop: false, nudges: string[]}>}
+   */
+  async evaluateLoopGuards(startTime) {
+    this.checkAborted();
+
+    if (this.hasReachedIterationLimit()) {
+      this.stopReason = 'max_iterations';
+      return { stop: true, reason: 'max_iterations' };
+    }
+    if (this.hasReachedRuntimeLimit(startTime)) {
+      this.stopReason = 'max_runtime';
+      return { stop: true, reason: 'max_runtime' };
+    }
+    if (this.hasReachedToolCallLimit()) {
+      this.stopReason = 'max_tool_calls';
+      return { stop: true, reason: 'max_tool_calls' };
+    }
+    if (this.hasStalled()) {
+      this.stopReason = 'stalled';
+      return { stop: true, reason: 'stalled' };
+    }
+
+    const nudges = [];
+
+    const stalledFile = this.hasFileStalled();
+    const stalledPattern = this.hasPatternStalled();
+    if (stalledFile || stalledPattern) {
+      const parts = [];
+      if (stalledFile) parts.push(`reading and editing "${stalledFile}" in a cycle`);
+      if (stalledPattern) parts.push(`repeating the tool pattern (${stalledPattern})`);
+      const nudge = `[System] You are ${parts.join(' and ')} without making meaningful progress. Stop re-reading files you've already edited. Either: (1) move on to the next file or task, or (2) provide your final answer with the changes you've already made.`;
+      this.pushMessage({ role: 'user', content: nudge });
+      nudges.push(nudge);
+    }
+
+    // No-progress stop: all tool calls failed for N consecutive iterations
+    if (this.hasNoProgress()) {
+      this.stopReason = 'no_progress';
+      return { stop: true, reason: 'no_progress' };
+    }
+
+    // Dead-end stop: same error category dominates despite different approaches
+    const deadEndCategory = this.hasDeadEnded();
+    if (deadEndCategory) {
+      this.stopReason = 'dead_end';
+      this._deadEndCategory = deadEndCategory;
+      return { stop: true, reason: 'dead_end' };
+    }
+
+    // Tool-type monotony: inject a nudge (don't stop, just guide)
+    const monotony = this.hasToolTypeMonotony();
+    if (monotony) {
+      const nudge = `[System] ${monotony}. Consider mixing your approach: if you've been reading files, try editing one. If you've been editing, re-read the file to verify your changes. If you've been running commands, try examining the output and making file changes.`;
+      this.pushMessage({ role: 'user', content: nudge });
+      nudges.push(nudge);
+    }
+
+    return { stop: false, nudges };
+  }
+
+  /**
    * Run the agentic loop with streaming tool execution.
    *
    * Instead of waiting for the full LLM response before executing tools,
@@ -1349,46 +1416,8 @@ Use list_directory for deeper exploration of specific directories.`;
     let lastIterationContent = null; // Track last iteration's text content for non-completed exits
 
     while (true) {
-      this.checkAborted();
-
-      if (this.hasReachedIterationLimit()) { this.stopReason = 'max_iterations'; break; }
-      if (this.hasReachedRuntimeLimit(startTime)) { this.stopReason = 'max_runtime'; break; }
-      if (this.hasReachedToolCallLimit()) { this.stopReason = 'max_tool_calls'; break; }
-      if (this.hasStalled()) { this.stopReason = 'stalled'; break; }
-      const stalledFile = this.hasFileStalled();
-      const stalledPattern = this.hasPatternStalled();
-      if (stalledFile || stalledPattern) {
-        const parts = [];
-        if (stalledFile) parts.push(`reading and editing "${stalledFile}" in a cycle`);
-        if (stalledPattern) parts.push(`repeating the tool pattern (${stalledPattern})`);
-        this.pushMessage({
-          role: 'user',
-          content: `[System] You are ${parts.join(' and ')} without making meaningful progress. Stop re-reading files you've already edited. Either: (1) move on to the next file or task, or (2) provide your final answer with the changes you've already made.`,
-        });
-      }
-
-      // No-progress stop: all tool calls failed for N consecutive iterations
-      if (this.hasNoProgress()) {
-        this.stopReason = 'no_progress';
-        break;
-      }
-
-      // Dead-end stop: same error category dominates despite different approaches
-      const streamingDeadEndCategory = this.hasDeadEnded();
-      if (streamingDeadEndCategory) {
-        this.stopReason = 'dead_end';
-        this._deadEndCategory = streamingDeadEndCategory;
-        break;
-      }
-
-      // Tool-type monotony: inject a nudge (don't stop, just guide)
-      const streamingMonotony = this.hasToolTypeMonotony();
-      if (streamingMonotony) {
-        this.pushMessage({
-          role: 'user',
-          content: `[System] ${streamingMonotony}. Consider mixing your approach: if you've been reading files, try editing one. If you've been editing, re-read the file to verify your changes. If you've been running commands, try examining the output and making file changes.`,
-        });
-      }
+      const guard = await this.evaluateLoopGuards(startTime);
+      if (guard.stop) break;
 
       this.iterationCount++;
       this.performanceMetrics.totalIterations++;
@@ -1849,62 +1878,8 @@ Use list_directory for deeper exploration of specific directories.`;
 
     try {
       while (true) {
-        this.checkAborted();
-
-        if (this.hasReachedIterationLimit()) {
-          this.stopReason = 'max_iterations';
-          break;
-        }
-
-        if (this.hasReachedRuntimeLimit(startTime)) {
-          this.stopReason = 'max_runtime';
-          break;
-        }
-
-        if (this.hasReachedToolCallLimit()) {
-          this.stopReason = 'max_tool_calls';
-          break;
-        }
-
-        if (this.hasStalled()) {
-          this.stopReason = 'stalled';
-          break;
-        }
-
-        const nonStreamStalledFile = this.hasFileStalled();
-        const nonStreamStalledPattern = this.hasPatternStalled();
-        if (nonStreamStalledFile || nonStreamStalledPattern) {
-          const parts = [];
-          if (nonStreamStalledFile) parts.push(`reading and editing "${nonStreamStalledFile}" in a cycle`);
-          if (nonStreamStalledPattern) parts.push(`repeating the tool pattern (${nonStreamStalledPattern})`);
-          this.pushMessage({
-            role: 'user',
-            content: `[System] You are ${parts.join(' and ')} without making meaningful progress. Stop re-reading files you've already edited. Either: (1) move on to the next file or task, or (2) provide your final answer with the changes you've already made.`,
-          });
-        }
-
-        // No-progress stop: all tool calls failed for N consecutive iterations
-        if (this.hasNoProgress()) {
-          this.stopReason = 'no_progress';
-          break;
-        }
-
-        // Dead-end stop: same error category dominates despite different approaches
-        const deadEndCategory = this.hasDeadEnded();
-        if (deadEndCategory) {
-          this.stopReason = 'dead_end';
-          this._deadEndCategory = deadEndCategory;
-          break;
-        }
-
-        // Tool-type monotony: inject a nudge (don't stop, just guide)
-        const monotony = this.hasToolTypeMonotony();
-        if (monotony) {
-          this.pushMessage({
-            role: 'user',
-            content: `[System] ${monotony}. Consider mixing your approach: if you've been reading files, try editing one. If you've been editing, re-read the file to verify your changes. If you've been running commands, try examining the output and making file changes.`,
-          });
-        }
+        const guard = await this.evaluateLoopGuards(startTime);
+        if (guard.stop) break;
 
         this.iterationCount++;
         this.performanceMetrics.totalIterations++;
@@ -2502,264 +2477,6 @@ Use list_directory for deeper exploration of specific directories.`;
     };
 
     return suggestions[category] || suggestions.UNKNOWN;
-  }
-
-  /**
-   * Run a streaming version of the agent
-   * 
-   * Break strategy: The loop exits via:
-   * - hasReachedIterationLimit(): iteration count hit max
-   * - hasReachedRuntimeLimit(): runtime exceeded maxRuntimeMs
-   * - hasReachedToolCallLimit(): tool call count hit max
-   * - hasStalled(): same tool workflow repeated without progress
-   * - Empty toolCalls array: final response received
-   */
-  async *runStream(userInput) {
-    this.pushMessage({ role: 'user', content: userInput });
-    this.iterationCount = 0;
-    this.stopReason = null;
-    this.lastToolCallSignature = null;
-    this.repeatedToolRoundCount = 0;
-    this.noActionTrapCount = 0;
-    this.fileOperationHistory = [];
-    this.roundToolNameHistory = [];
-    this.successfulToolCalls = 0;
-    this.failedToolCalls = 0;
-    this.iterationsWithoutProgress = 0;
-    this.recentErrorCategories = [];
-    this.toolTypeHistory = [];
-    this.consecutiveFailures = {};
-    this.circuitBreakerTripped = false;
-    this._deadEndCategory = null;
-    const startTime = Date.now();
-    
-    while (true) {
-      // Check for abort at the start of each iteration
-      this.checkAborted();
-
-      if (this.hasReachedIterationLimit()) {
-        this.stopReason = 'max_iterations';
-        break;
-      }
-
-      if (this.hasReachedRuntimeLimit(startTime)) {
-        this.stopReason = 'max_runtime';
-        break;
-      }
-
-      if (this.hasReachedToolCallLimit()) {
-        this.stopReason = 'max_tool_calls';
-        break;
-      }
-
-      if (this.hasStalled()) {
-        this.stopReason = 'stalled';
-        break;
-      }
-      const streamStalledFile = this.hasFileStalled();
-      const streamStalledPattern = this.hasPatternStalled();
-      if (streamStalledFile || streamStalledPattern) {
-        const parts = [];
-        if (streamStalledFile) parts.push(`reading and editing "${streamStalledFile}" in a cycle`);
-        if (streamStalledPattern) parts.push(`repeating the tool pattern (${streamStalledPattern})`);
-        this.pushMessage({
-          role: 'user',
-          content: `[System] You are ${parts.join(' and ')} without making meaningful progress. Stop re-reading files you've already edited. Either: (1) move on to the next file or task, or (2) provide your final answer with the changes you've already made.`,
-        });
-      }
-
-      // No-progress stop
-      if (this.hasNoProgress()) {
-        this.stopReason = 'no_progress';
-        break;
-      }
-
-      // Dead-end stop
-      const rsDeadEnd = this.hasDeadEnded();
-      if (rsDeadEnd) {
-        this.stopReason = 'dead_end';
-        this._deadEndCategory = rsDeadEnd;
-        break;
-      }
-
-      // Tool-type monotony nudge
-      const rsMonotony = this.hasToolTypeMonotony();
-      if (rsMonotony) {
-        this.pushMessage({
-          role: 'user',
-          content: `[System] ${rsMonotony}. Consider mixing your approach.`,
-        });
-      }
-
-      this.iterationCount++;
-      
-      yield { type: 'iteration', iteration: this.iterationCount };
-      
-      // Prepare messages: compact + allocate + warnings (shared logic)
-      const messagesForLLM = await this.prepareMessagesForLLM();
-      
-      // Get streaming response (tools omitted — streaming+tools rejected by many models)
-      const stream = this.client.chatStream(messagesForLLM, {
-        model: this.model,
-        temperature: 0.3,
-        signal: this.abortController?.signal,
-      });
-      
-      let fullContent = '';
-      let toolCalls = [];
-      
-      for await (const chunk of stream) {
-        this.checkAborted();
-        this.handleStreamSignal(chunk);
-        if (chunk.type === 'error') {
-          const err = chunk.error;
-          const errMsg = typeof err === 'string' ? err : (err?.message || JSON.stringify(err));
-          throw new AgentError(`API error: ${errMsg}`, 'API_ERROR', { apiError: err });
-        } else if (chunk.type === 'content') {
-          fullContent += chunk.content;
-          if (this.onContentDelta) {
-            this.onContentDelta(chunk.content);
-          }
-          yield { type: 'content', content: chunk.content };
-        } else if (chunk.type === 'tool_calls') {
-          toolCalls = chunk.toolCalls;
-        } else if (chunk.type === 'done') {
-          this.updateUsageStats(chunk.usage);
-          // Detect truncation from token limit
-          if (chunk.finishReason === 'length') {
-            const warnMsg = `⚠️ Response truncated (hit token limit at ${chunk.usage?.completion_tokens || '?'} tokens)`;
-            this.emitStatus('truncation_warning', warnMsg);
-            if (this.shouldEmitVerboseLogs()) logger.warn(warnMsg);
-          }
-        }
-      }
-      
-      if (toolCalls.length === 0) {
-        // Check if the model output tool calls as XML in the content
-        if (hasXmlToolCalls(fullContent)) {
-          const parsed = parseXmlToolCalls(fullContent);
-          if (parsed.toolCalls.length > 0) {
-            yield { type: 'tools_start', count: parsed.toolCalls.length };
-            const xmlResults = await this.executeToolCallsEnhanced(parsed.toolCalls);
-            this.reflectOnToolResults(xmlResults, parsed.toolCalls);
-            await this.postToolIteration(parsed.toolCalls, xmlResults, parsed.cleanContent, Date.now(), []);
-            continue;
-          }
-        }
-        // No tool calls — check for no-action trap before accepting
-        const streamNoActionNudge = this.detectNoActionTrap(fullContent);
-        if (streamNoActionNudge) {
-          this.pushMessage({ role: 'assistant', content: fullContent });
-          this.pushMessage({ role: 'user', content: streamNoActionNudge });
-          if (this.shouldEmitVerboseLogs()) {
-            logger.warn('No-action trap detected (runStream): model described actions but produced no tool calls. Injecting nudge.');
-          }
-          // Show the model's text even though we're nudging it to use tools
-          if (this.onIntermediateContent && fullContent && fullContent.trim()) {
-            this.onIntermediateContent(fullContent);
-          }
-          continue;
-        }
-
-        // Empty response guard (runStream)
-        if (!fullContent || !fullContent.trim()) {
-          this.pushMessage({ role: 'assistant', content: '' });
-          this.pushMessage({ role: 'user', content: '[System] Your previous response was empty. You must provide a substantive text response summarizing your findings or completing the task. Do not leave your response blank.' });
-          if (this.shouldEmitVerboseLogs()) {
-            logger.warn('Empty response detected (runStream): model returned no content and no tool calls. Injecting nudge.');
-          }
-          continue;
-        }
-
-        // Genuine final response
-        this.pushMessage({ role: 'assistant', content: fullContent });
-        this.stopReason = 'completed';
-        yield { type: 'done', content: fullContent };
-        return;
-      }
-      
-      // Execute tools
-      yield { type: 'tools_start', count: toolCalls.length };
-      
-      const results = await this.executeToolCallsEnhanced(toolCalls);
-      
-      // Add messages
-      this.pushMessage({
-        role: 'assistant',
-        content: fullContent || '',
-        tool_calls: toolCalls.map(tc => ({
-          id: tc.id,
-          type: 'function',
-          function: {
-            name: tc.name,
-            arguments: JSON.stringify(tc.arguments),
-          },
-        })),
-      });
-      
-      for (const result of results) {
-        this.pushMessage({
-          role: 'tool',
-          tool_call_id: result.toolCallId,
-          content: JSON.stringify(result.result),
-        });
-      }
-      
-      yield {
-        type: 'tools_done',
-        results: results.map(r => ({ tool: r.toolName, success: r.result.success })),
-      };
-
-      // Show intermediate model thinking alongside tool calls
-      const rsCleanContent = (fullContent && hasXmlToolCalls(fullContent))
-        ? parseXmlToolCalls(fullContent).cleanContent
-        : fullContent;
-      if (this.onIntermediateContent && rsCleanContent && rsCleanContent.trim()) {
-        this.onIntermediateContent(rsCleanContent);
-      }
-
-      this.recordToolRound(toolCalls);
-      this.recordFileOperations(toolCalls);
-      // Track tool name pattern for pattern-stall detection
-      const rsRoundNames = toolCalls.map(tc => tc.name).join('+');
-      this.roundToolNameHistory.push(rsRoundNames);
-      if (this.roundToolNameHistory.length > 50) {
-        this.roundToolNameHistory = this.roundToolNameHistory.slice(-25);
-      }
-
-      // Track tool diversity for monotony detection
-      this.recordToolTypeRound(toolCalls);
-
-      // Track progress: count successes and failures this iteration
-      let rsRoundSuccesses = 0;
-      let rsRoundFailures = 0;
-      for (const tr of results) {
-        if (tr.result && tr.result.success === false) {
-          rsRoundFailures++;
-          this.failedToolCalls++;
-          const errorCat = this.categorizeError({ message: tr.result.error || '' });
-          this.recentErrorCategories.push(errorCat);
-          if (this.recentErrorCategories.length > this.maxDeadEndWindow * 2) {
-            this.recentErrorCategories = this.recentErrorCategories.slice(-this.maxDeadEndWindow);
-          }
-        } else {
-          rsRoundSuccesses++;
-          this.successfulToolCalls++;
-        }
-      }
-      if (rsRoundFailures > 0 && rsRoundSuccesses === 0) {
-        this.iterationsWithoutProgress++;
-      } else {
-        this.iterationsWithoutProgress = 0;
-      }
-    }
-    
-    if (this.stopReason === 'max_iterations') {
-      yield { type: 'max_iterations', iterations: this.iterationCount, reason: this.stopReason };
-      return;
-    }
-
-    yield { type: 'stopped', iterations: this.iterationCount, reason: this.stopReason };
   }
 
   /**
