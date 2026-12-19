@@ -14,6 +14,7 @@ import fs from '../utils/fs-compat.js';
 import path from 'path';
 import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 // execSync removed — not used
 
 // ═══════════════════════════════════════════════════════════════════
@@ -161,7 +162,7 @@ export class SkillRegistry {
         return data;
       } catch (err) {
         if (this.verbose) {
-          console.log(chalk.yellow(`⚠ Failed to load cache: ${err.message}`));
+          logger.info(chalk.yellow(`⚠ Failed to load cache: ${err.message}`));
         }
       }
     }
@@ -254,7 +255,7 @@ export class SkillRegistry {
       };
     } catch (err) {
       if (this.verbose) {
-        console.log(chalk.yellow(`⚠ Registry search failed: ${err.message}`));
+        logger.info(chalk.yellow(`⚠ Registry search failed: ${err.message}`));
       }
       
       // Fallback to local cache
@@ -405,7 +406,7 @@ export class SkillRegistry {
       await this.saveCache(cache);
       
       if (this.verbose) {
-        console.log(chalk.green(`✓ Installed skill: ${skillId} v${manifest.version}`));
+        logger.info(chalk.green(`✓ Installed skill: ${skillId} v${manifest.version}`));
       }
       
       return {
@@ -470,7 +471,7 @@ export class SkillRegistry {
       await fs.remove(skillDir);
       
       if (this.verbose) {
-        console.log(chalk.green(`✓ Uninstalled skill: ${skillId}`));
+        logger.info(chalk.green(`✓ Uninstalled skill: ${skillId}`));
       }
       
       return {

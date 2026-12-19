@@ -131,10 +131,10 @@ export class Logger {
         line += ' ' + colors.dim + JSON.stringify(entry.data) + colors.reset;
       }
 
-      console.log(line);
+      process.stderr.write(line + '\n');
     } else {
       // JSON output for files
-      console.log(JSON.stringify(entry));
+      process.stderr.write(JSON.stringify(entry) + '\n');
     }
   }
 

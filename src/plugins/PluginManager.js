@@ -17,6 +17,7 @@ import fs from '../utils/fs-compat.js';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { validateManifest } from './PluginManifest.js';
+import { logger } from '../logger.js';
 
 /** A hook callback that runs longer than this is abandoned so it can't stall a run. */
 const HOOK_TIMEOUT_MS = 30000;
@@ -57,7 +58,7 @@ export class PluginManager {
    */
   _log(message) {
     if (this.verbose) {
-      console.log(`[PluginManager] ${message}`);
+      logger.info(`[PluginManager] ${message}`);
     }
   }
 

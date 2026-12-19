@@ -7,6 +7,7 @@
 
 import chalk from '../utils/chalk-compat.js';
 import http from 'http';
+import { logger } from '../logger.js';
 
 const AGUI_COLORS = {
   success: '#a6e3a1',
@@ -95,7 +96,7 @@ export class AGUIServer {
       this.server = http.createServer(this.handleRequest.bind(this));
       
       this.server.listen(port, () => {
-        console.log(chalk.hex(AGUI_COLORS.success)(`[AG-UI] Server started on port ${port}`));
+        logger.info(chalk.hex(AGUI_COLORS.success)(`[AG-UI] Server started on port ${port}`));
         resolve({ success: true, port });
       });
 
@@ -125,7 +126,7 @@ export class AGUIServer {
 
       if (this.server) {
         this.server.close(() => {
-          console.log(chalk.hex(AGUI_COLORS.warning)('[AG-UI] Server stopped'));
+          logger.info(chalk.hex(AGUI_COLORS.warning)('[AG-UI] Server stopped'));
           resolve();
         });
       } else {
@@ -230,10 +231,10 @@ export class AGUIServer {
           this.subscribersByChannel.delete(channel);
         }
       }
-      console.log(chalk.hex(AGUI_COLORS.muted)(`[AG-UI] Subscriber ${id} disconnected`));
+      logger.info(chalk.hex(AGUI_COLORS.muted)(`[AG-UI] Subscriber ${id} disconnected`));
     });
 
-    console.log(chalk.hex(AGUI_COLORS.accent)(`[AG-UI] New subscriber ${id} on channel "${channel}"`));
+    logger.info(chalk.hex(AGUI_COLORS.accent)(`[AG-UI] New subscriber ${id} on channel "${channel}"`));
   }
 
   /**
@@ -286,7 +287,7 @@ export class AGUIServer {
           res.write(sseData);
         } catch (error) {
           // Subscriber might be disconnected
-          console.log(chalk.hex(AGUI_COLORS.warning)(`[AG-UI] Failed to write to subscriber: ${error.message}`));
+          logger.info(chalk.hex(AGUI_COLORS.warning)(`[AG-UI] Failed to write to subscriber: ${error.message}`));
         }
       }
     }

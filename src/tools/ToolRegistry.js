@@ -11,7 +11,7 @@
  * - Error categorization
  */
 
-import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 import { ToolErrorType } from '../errors.js';
 import { ToolFormatAdapter } from './ToolFormatAdapter.js';
 import { classifyTool, normalizePermissionClass } from '../permissions/classify.js';
@@ -131,16 +131,16 @@ export class ToolRegistry {
       throw new Error(`Tool '${tool.name}' must have an execute function`);
     }
     if (!tool.description) {
-      console.warn(chalk.yellow(`⚠️ Tool '${tool.name}' has no description`));
+      logger.warn(`Tool '${tool.name}' has no description`, { tool: tool.name });
     }
     
     // Validate parameters schema if provided
     if (tool.parameters) {
       if (tool.parameters.type !== 'object') {
-        console.warn(chalk.yellow(`⚠️ Tool '${tool.name}' parameters should be of type 'object'`));
+        logger.warn(`Tool '${tool.name}' parameters should be of type 'object'`, { tool: tool.name });
       }
       if (tool.parameters.properties && typeof tool.parameters.properties !== 'object') {
-        console.warn(chalk.yellow(`⚠️ Tool '${tool.name}' parameters.properties should be an object`));
+        logger.warn(`Tool '${tool.name}' parameters.properties should be an object`, { tool: tool.name });
       }
     }
     
@@ -735,7 +735,7 @@ export class ToolRegistry {
         };
       }
     } else if (tool.destructive && this.permissions.confirmDestructive) {
-      console.log(chalk.yellow(`⚠️  Destructive operation: ${toolName}`));
+      logger.warn(`Destructive operation: ${toolName}`, { tool: toolName });
     }
 
     // Execute with timeout

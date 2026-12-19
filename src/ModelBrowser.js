@@ -7,6 +7,7 @@ import fs from './utils/fs-compat.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import chalk from './utils/chalk-compat.js';
+import { logger } from './logger.js';
 // ora removed — not used
 import inquirer from './utils/inquirer-compat.js';
 import { promptWithTerminalReset } from './cli/terminal.js';
@@ -137,7 +138,7 @@ export class ModelBrowser {
       this.models = cachedModels;
       this.lastLoadSource = 'stale-cache';
       this.refreshPromise = this.refreshModels().catch((error) => {
-        console.log(chalk.yellow(`⚠ Failed to refresh models, using cache: ${error.message}`));
+        logger.warn(`Failed to refresh models, using cache: ${error.message}`);
         this.lastLoadSource = 'stale-cache';
         return this.models;
       });
@@ -148,7 +149,7 @@ export class ModelBrowser {
     try {
       await this.refreshModels();
     } catch (error) {
-      console.log(chalk.yellow(`⚠ Failed to fetch models: ${error.message}`));
+      logger.warn(`Failed to fetch models: ${error.message}`);
       this.lastLoadSource = 'empty';
       this.models = [];
     }

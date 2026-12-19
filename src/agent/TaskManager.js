@@ -14,6 +14,7 @@ import fs from '../utils/fs-compat.js';
 import path from 'path';
 import chalk from '../utils/chalk-compat.js';
 import { getDefaultTaskStateDir } from '../paths.js';
+import { logger } from '../logger.js';
 // CONFIG removed — not used in this file
 
 // ═══════════════════════════════════════════════════════════════════
@@ -65,7 +66,7 @@ export class TaskManager {
         await this.saveProgress(state.progress);
       }
       if (this.verbose) {
-        console.log(chalk.dim('   Task environment already initialized'));
+        logger.info(chalk.dim('   Task environment already initialized'));
       }
       return state;
     }
@@ -86,8 +87,8 @@ export class TaskManager {
     await fs.writeJson(this.progressFile, progress, { spaces: 2 });
 
     if (this.verbose) {
-      console.log(chalk.green('   ✓ Task environment initialized'));
-      console.log(chalk.dim(`   📁 ${this.taskDir}`));
+      logger.info(chalk.green('   ✓ Task environment initialized'));
+      logger.info(chalk.dim(`   📁 ${this.taskDir}`));
     }
 
     return progress;
@@ -124,7 +125,7 @@ export class TaskManager {
     await this.saveProgress(progress);
 
     if (this.verbose) {
-      console.log(chalk.green(`   ✓ Feature list created: ${featureList.features.length} features`));
+      logger.info(chalk.green(`   ✓ Feature list created: ${featureList.features.length} features`));
     }
 
     return featureList;
@@ -185,7 +186,7 @@ export class TaskManager {
     this.logSession('start_feature', { featureId, description: feature.description });
 
     if (this.verbose) {
-      console.log(chalk.cyan(`   🎯 Starting feature: ${feature.description}`));
+      logger.info(chalk.cyan(`   🎯 Starting feature: ${feature.description}`));
     }
 
     return feature;
@@ -228,8 +229,8 @@ export class TaskManager {
     this.logSession('complete_feature', { featureId, description: feature.description });
 
     if (this.verbose) {
-      console.log(chalk.green(`   ✓ Feature complete: ${feature.description}`));
-      console.log(chalk.dim(`   Progress: ${progress.completedFeatures}/${progress.totalFeatures}`));
+      logger.info(chalk.green(`   ✓ Feature complete: ${feature.description}`));
+      logger.info(chalk.dim(`   Progress: ${progress.completedFeatures}/${progress.totalFeatures}`));
     }
 
     return feature;
@@ -255,8 +256,8 @@ export class TaskManager {
     this.logSession('fail_feature', { featureId, description: feature.description, error });
 
     if (this.verbose) {
-      console.log(chalk.red(`   ✗ Feature failed: ${feature.description}`));
-      console.log(chalk.dim(`   Error: ${error.substring(0, 100)}`));
+      logger.info(chalk.red(`   ✗ Feature failed: ${feature.description}`));
+      logger.info(chalk.dim(`   Error: ${error.substring(0, 100)}`));
     }
 
     return feature;

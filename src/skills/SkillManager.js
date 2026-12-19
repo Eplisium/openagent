@@ -14,6 +14,7 @@ import os from 'os';
 import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
 import { EnhancedSkillParser } from './EnhancedSkillParser.js';
+import { logger } from '../logger.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -170,7 +171,7 @@ export class SkillManager {
       });
     } catch (err) {
       if (this.verbose) {
-        console.log(chalk.red(`✗ Failed to load skill ${skillDir}: ${err.message}`));
+        logger.info(chalk.red(`✗ Failed to load skill ${skillDir}: ${err.message}`));
       }
       return null;
     }
@@ -217,7 +218,7 @@ export class SkillManager {
     this._loaded = true;
 
     if (this.verbose && this.skills.size > 0) {
-      console.log(chalk.green(`✓ Loaded ${this.skills.size} skill(s)`));
+      logger.info(chalk.green(`✓ Loaded ${this.skills.size} skill(s)`));
     }
 
     return this.skills;
@@ -434,7 +435,7 @@ To use a skill, call it by name. The skill's instructions will be loaded into co
     await this.loadAll();
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Created skill: ${name}`));
+      logger.info(chalk.green(`✓ Created skill: ${name}`));
     }
 
     return { success: true, path: skillDir };
@@ -535,7 +536,7 @@ To use a skill, call it by name. The skill's instructions will be loaded into co
     await this.loadAll();
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Transferred skill: ${name} (${fromScope} → ${toScope})`));
+      logger.info(chalk.green(`✓ Transferred skill: ${name} (${fromScope} → ${toScope})`));
     }
 
     return { success: true, name, from: fromScope, to: toScope };
@@ -587,7 +588,7 @@ To use a skill, call it by name. The skill's instructions will be loaded into co
     await this.loadAll();
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Removed skill: ${name} (${source})`));
+      logger.info(chalk.green(`✓ Removed skill: ${name} (${source})`));
     }
 
     return { success: true, name, source };

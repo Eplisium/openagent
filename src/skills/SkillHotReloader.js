@@ -15,6 +15,7 @@ import chokidar from 'chokidar';
 import chalk from '../utils/chalk-compat.js';
 import { EnhancedSkillParser } from './EnhancedSkillParser.js';
 import { SkillManager } from './SkillManager.js';
+import { logger } from '../logger.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -56,7 +57,7 @@ export class SkillHotReloader {
     
     if (watchPaths.length === 0) {
       if (this.verbose) {
-        console.log(chalk.yellow('No skill directories to watch'));
+        logger.info(chalk.yellow('No skill directories to watch'));
       }
       return;
     }
@@ -79,11 +80,11 @@ export class SkillHotReloader {
       .on('unlink', (filePath) => this.handleFileChange('unlink', filePath))
       .on('addDir', (dirPath) => this.handleDirChange('add', dirPath))
       .on('unlinkDir', (dirPath) => this.handleDirChange('unlink', dirPath))
-      .on('error', (error) => console.error(chalk.red(`Watcher error: ${error}`)))
+      .on('error', (error) => logger.error(chalk.red(`Watcher error: ${error}`)))
       .on('ready', () => {
         if (this.verbose) {
-          console.log(chalk.blue(`Watching ${watchPaths.length} skill directory(ies) for changes...`));
-          watchPaths.forEach(p => console.log(chalk.gray(`  ${p}`)));
+          logger.info(chalk.blue(`Watching ${watchPaths.length} skill directory(ies) for changes...`));
+          watchPaths.forEach(p => logger.info(chalk.gray(`  ${p}`)));
         }
       });
     
@@ -143,7 +144,7 @@ export class SkillHotReloader {
       } else {
         // Script changed, just notify
         if (this.verbose) {
-          console.log(chalk.blue(`Script changed: ${fileName} in skill ${skillName}`));
+          logger.info(chalk.blue(`Script changed: ${fileName} in skill ${skillName}`));
         }
         await this.notifyScriptChange(skillName, filePath);
       }
@@ -210,7 +211,7 @@ export class SkillHotReloader {
       // Validate compatibility
       if (!skill.isCompatible()) {
         if (this.verbose) {
-          console.log(chalk.yellow(`⚠ Skill ${skillName} may not be compatible with current system`));
+          logger.info(chalk.yellow(`⚠ Skill ${skillName} may not be compatible with current system`));
         }
       }
       
@@ -220,7 +221,7 @@ export class SkillHotReloader {
       
       if (!deps.satisfied) {
         if (this.verbose) {
-          console.log(chalk.yellow(`⚠ Skill ${skillName} missing dependencies: ${deps.missing.join(', ')}`));
+          logger.info(chalk.yellow(`⚠ Skill ${skillName} missing dependencies: ${deps.missing.join(', ')}`));
         }
       }
       
@@ -237,12 +238,12 @@ export class SkillHotReloader {
       }
       
       if (this.verbose) {
-        console.log(chalk.green(`✓ Loaded skill: ${skillName}`));
+        logger.info(chalk.green(`✓ Loaded skill: ${skillName}`));
       }
       
     } catch (error) {
       if (this.verbose) {
-        console.log(chalk.red(`✗ Failed to load skill ${skillName}: ${error.message}`));
+        logger.info(chalk.red(`✗ Failed to load skill ${skillName}: ${error.message}`));
       }
       
       if (this.onSkillError) {
@@ -256,7 +257,7 @@ export class SkillHotReloader {
    */
   async reloadSkill(skillName, skillDir) {
     if (this.verbose) {
-      console.log(chalk.blue(`Reloading skill: ${skillName}`));
+      logger.info(chalk.blue(`Reloading skill: ${skillName}`));
     }
     
     // Unload first
@@ -283,7 +284,7 @@ export class SkillHotReloader {
     }
     
     if (this.verbose) {
-      console.log(chalk.yellow(`Unloaded skill: ${skillName}`));
+      logger.info(chalk.yellow(`Unloaded skill: ${skillName}`));
     }
   }
 
@@ -292,7 +293,7 @@ export class SkillHotReloader {
    */
   async notifyScriptChange(skillName, scriptPath) {
     if (this.verbose) {
-      console.log(chalk.blue(`Script updated: ${path.basename(scriptPath)} in skill ${skillName}`));
+      logger.info(chalk.blue(`Script updated: ${path.basename(scriptPath)} in skill ${skillName}`));
     }
   }
 

@@ -39,6 +39,7 @@ import chalk from '../utils/chalk-compat.js';
 import { getAllSpecializations, getSpecialization, resolveToolNames } from './subagents/specializations.js';
 import { UI } from './subagents/subagentUI.js';
 import { SubagentTask, TaskState } from './subagents/SubagentTask.js';
+import { logger } from '../logger.js';
 
 // ─── Project Context Scanner ───────────────────────────────────
 
@@ -231,7 +232,7 @@ export class SubagentManager {
       } catch (err) {
         // Swallow errors from cleanup to avoid crashing the interval
         if (this.verbose) {
-          console.error(chalk.red(`[SubagentManager] Cleanup error: ${err.message}`));
+          logger.error(chalk.red(`[SubagentManager] Cleanup error: ${err.message}`));
         }
       }
     }, 60000);
@@ -464,7 +465,7 @@ ${tree}
     const maxRuntime = customOptions.maxRuntime || 600000;
     const timeoutTimer = setTimeout(() => {
       if (this.verbose) {
-        console.log(UI.progress(chalk.red(`⏰ Subagent exceeded max runtime (${maxRuntime}ms) - aborting`)));
+        logger.info(UI.progress(chalk.red(`⏰ Subagent exceeded max runtime (${maxRuntime}ms) - aborting`)));
       }
       if (typeof agent.abort === 'function') {
         agent.abort();
@@ -505,7 +506,7 @@ ${tree}
     const spec = this.getSpecialization(specialization);
     
     if (this.verbose) {
-      console.log(UI.header(spec.name, task.substring(0, 100)));
+      logger.info(UI.header(spec.name, task.substring(0, 100)));
     }
     
     let result = await this.executeTask(subagentTask);
@@ -513,7 +514,7 @@ ${tree}
     // Validate result - check for non-empty response on success
     if (result.success && (!result.response || result.response.trim() === '')) {
       if (this.verbose) {
-        console.log(UI.progress(chalk.yellow('⚠ Empty response from subagent - retrying once')));
+        logger.info(UI.progress(chalk.yellow('⚠ Empty response from subagent - retrying once')));
       }
       // Reset task state for a single retry
       subagentTask.state = TaskState.QUEUED;
@@ -526,7 +527,7 @@ ${tree}
     }
     
     if (this.verbose) {
-      console.log(UI.footer(
+      logger.info(UI.footer(
         result.success,
         subagentTask.duration,
         result.iterations
@@ -560,7 +561,7 @@ ${tree}
           this.stats.totalRetries++;
           
           if (this.verbose) {
-            console.log(UI.progress(`↻ Retry ${attempt}/${subagentTask.maxRetries}...`));
+            logger.info(UI.progress(`↻ Retry ${attempt}/${subagentTask.maxRetries}...`));
           }
           
           // Brief backoff before retry
@@ -577,7 +578,7 @@ ${tree}
           toolCount++;
           this.emitSubagentEvent(subagentTask, 'tool_call_start', { toolName, args });
           if (this.verbose) {
-            console.log(UI.progress(`🔧 ${chalk.yellow(toolName)} ${chalk.dim(`(#${toolCount})`)}`));
+            logger.info(UI.progress(`🔧 ${chalk.yellow(toolName)} ${chalk.dim(`(#${toolCount})`)}`));
           }
         };
         subagent.onToolEnd = (toolName, result) => {
@@ -588,9 +589,9 @@ ${tree}
           });
           if (this.verbose) {
             if (result.success !== false) {
-              console.log(UI.progress(`${chalk.green('✓')} ${chalk.dim(toolName)}`));
+              logger.info(UI.progress(`${chalk.green('✓')} ${chalk.dim(toolName)}`));
             } else {
-              console.log(UI.progress(`${chalk.red('✗')} ${chalk.dim(toolName)}: ${chalk.red(result.error || 'failed')}`));
+              logger.info(UI.progress(`${chalk.red('✗')} ${chalk.dim(toolName)}: ${chalk.red(result.error || 'failed')}`));
             }
           }
         };
@@ -678,7 +679,7 @@ ${tree}
         }
         
         if (this.verbose && attempt < subagentTask.maxRetries) {
-          console.log(UI.progress(`${chalk.yellow('⚠')} ${chalk.yellow(error.message.substring(0, 80))}`));
+          logger.info(UI.progress(`${chalk.yellow('⚠')} ${chalk.yellow(error.message.substring(0, 80))}`));
         }
       }
     }
@@ -732,7 +733,7 @@ ${tree}
     const results = [];
     
     if (this.verbose) {
-      console.log(UI.parallelHeader(tasks.length, maxConcurrent));
+      logger.info(UI.parallelHeader(tasks.length, maxConcurrent));
       
       // Show task list
       tasks.forEach((taskSpec, iteration) => {
@@ -740,9 +741,9 @@ ${tree}
           ? { task: taskSpec, specialization: 'general' }
           : taskSpec;
         const spec = this.getSpecialization(task.specialization || 'general');
-        console.log(UI.taskRow(iteration, spec.name, TaskState.QUEUED, task.task.substring(0, 60)));
+        logger.info(UI.taskRow(iteration, spec.name, TaskState.QUEUED, task.task.substring(0, 60)));
       });
-      console.log(chalk.dim('  ╠' + '═'.repeat(58) + '╣'));
+      logger.info(chalk.dim('  ╠' + '═'.repeat(58) + '╣'));
     }
     
     // Process tasks in batches
@@ -750,7 +751,7 @@ ${tree}
       const batch = tasks.slice(i, i + maxConcurrent);
       
       if (this.verbose && i > 0) {
-        console.log(UI.progress(`── Batch ${Math.floor(i / maxConcurrent) + 1} ──`));
+        logger.info(UI.progress(`── Batch ${Math.floor(i / maxConcurrent) + 1} ──`));
       }
       
       const batchPromises = batch.map((taskSpec, _batchIdx) => {
@@ -781,7 +782,7 @@ ${tree}
     }
     
     if (this.verbose) {
-      console.log(UI.parallelFooter(results));
+      logger.info(UI.parallelFooter(results));
     }
     
     if (this.onAllComplete) {
@@ -812,7 +813,7 @@ ${tree}
     
     // Synthesize results
     if (this.verbose) {
-      console.log(UI.header('🔄 Synthesizer', `Combining ${successfulResults.length} results...`));
+      logger.info(UI.header('🔄 Synthesizer', `Combining ${successfulResults.length} results...`));
     }
     
     const synthesisAgent = this.createSubagent('general', {
@@ -840,7 +841,7 @@ Please synthesize these results into a single coherent, well-organized response.
       const synthesisResult = await synthesisAgent.run(synthesisTask);
       
       if (this.verbose) {
-        console.log(UI.footer(true, 0, synthesisResult.iterations));
+        logger.info(UI.footer(true, 0, synthesisResult.iterations));
       }
       
       return {
@@ -856,7 +857,7 @@ Please synthesize these results into a single coherent, well-organized response.
     } catch (error) {
       // If synthesis fails, just concatenate results
       if (this.verbose) {
-        console.log(UI.footer(false, 0));
+        logger.info(UI.footer(false, 0));
       }
       
       return {
@@ -882,9 +883,9 @@ Please synthesize these results into a single coherent, well-organized response.
     let previousResult = null;
     
     if (this.verbose) {
-      console.log('');
-      console.log(chalk.cyan.bold(`  📋 Pipeline: ${stages.length} stages`));
-      console.log(chalk.dim('  ' + '─'.repeat(58)));
+      logger.info('');
+      logger.info(chalk.cyan.bold(`  📋 Pipeline: ${stages.length} stages`));
+      logger.info(chalk.dim('  ' + '─'.repeat(58)));
     }
     
     for (let i = 0; i < stages.length; i++) {
@@ -897,7 +898,7 @@ Please synthesize these results into a single coherent, well-organized response.
       }
       
       if (this.verbose) {
-        console.log(chalk.cyan(`  Stage ${i + 1}/${stages.length}: ${stage.specialization || 'general'}`));
+        logger.info(chalk.cyan(`  Stage ${i + 1}/${stages.length}: ${stage.specialization || 'general'}`));
       }
       
       const result = await this.delegate(task, {
@@ -912,7 +913,7 @@ Please synthesize these results into a single coherent, well-organized response.
       // Stop pipeline on failure unless configured to continue
       if (!result.success && !options.continueOnFailure) {
         if (this.verbose) {
-          console.log(chalk.red(`  Pipeline stopped at stage ${i + 1}: ${result.error}`));
+          logger.info(chalk.red(`  Pipeline stopped at stage ${i + 1}: ${result.error}`));
         }
         break;
       }
@@ -1112,7 +1113,7 @@ Please synthesize these results into a single coherent, well-organized response.
     const maxConcurrent = options.maxConcurrent || this.maxConcurrent;
 
     if (this.verbose) {
-      console.log(UI.parallelHeader(fileGroups.length, maxConcurrent));
+      logger.info(UI.parallelHeader(fileGroups.length, maxConcurrent));
     }
 
     // Build parallel tasks from file groups
@@ -1259,7 +1260,7 @@ Please synthesize these results into a single coherent, well-organized response.
       const elapsed = now - task.startTime;
       if (elapsed > maxRuntimeMs) {
         if (this.verbose) {
-          console.log(UI.progress(
+          logger.info(UI.progress(
             chalk.red(`🗑 Cleaning up stale subagent ${task.id} (running ${(elapsed / 1000).toFixed(0)}s)`)
           ));
         }

@@ -14,6 +14,7 @@ import fs from '../utils/fs-compat.js';
 import path from 'path';
 import { getUserOpenAgentDir } from '../paths.js';
 import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -151,7 +152,7 @@ export class MemoryManager {
       const stat = await fs.stat(filePath);
       if (stat.size > MAX_MEMORY_FILE_SIZE) {
         if (this.verbose) {
-          console.log(chalk.yellow(`⚠ Memory file too large: ${filePath}`));
+          logger.info(chalk.yellow(`⚠ Memory file too large: ${filePath}`));
         }
         return null;
       }
@@ -165,7 +166,7 @@ export class MemoryManager {
       return { content, path: filePath };
     } catch (err) {
       if (this.verbose) {
-        console.log(chalk.dim(`  Could not read ${filePath}: ${err.message}`));
+        logger.info(chalk.dim(`  Could not read ${filePath}: ${err.message}`));
       }
       return null;
     }
@@ -325,7 +326,7 @@ ${memory.combined}
     this._cache = null;
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Saved to ${options.global ? 'global' : 'project'} memory`));
+      logger.info(chalk.green(`✓ Saved to ${options.global ? 'global' : 'project'} memory`));
     }
 
     return { path: memoryPath, entry };
@@ -391,7 +392,7 @@ ${memory.combined}
 `;
       await fs.writeFile(this.paths.projectAgents, agentsContent, 'utf-8');
       if (this.verbose) {
-        console.log(chalk.green('✓ Created AGENTS.md'));
+        logger.info(chalk.green('✓ Created AGENTS.md'));
       }
     }
 
@@ -413,7 +414,7 @@ ${memory.combined}
 `;
       await fs.writeFile(this.paths.projectOpenAgent, openAgentContent, 'utf-8');
       if (this.verbose) {
-        console.log(chalk.green('✓ Created OPENAGENT.md'));
+        logger.info(chalk.green('✓ Created OPENAGENT.md'));
       }
     }
 
@@ -438,7 +439,7 @@ This file is automatically maintained by OpenAgent. It contains learnings and in
 `;
       await fs.writeFile(memoryPath, memoryContent, 'utf-8');
       if (this.verbose) {
-        console.log(chalk.green('✓ Created MEMORY.md'));
+        logger.info(chalk.green('✓ Created MEMORY.md'));
       }
     }
 
@@ -472,7 +473,7 @@ This file is automatically maintained by OpenAgent. It contains learnings and in
       return await fs.readFile(memoryPath, 'utf-8');
     } catch (err) {
       if (this.verbose) {
-        console.log(chalk.dim(`  Could not read MEMORY.md: ${err.message}`));
+        logger.info(chalk.dim(`  Could not read MEMORY.md: ${err.message}`));
       }
       return '';
     }
@@ -544,7 +545,7 @@ This file is automatically maintained by OpenAgent. It contains learnings and in
     this._cache = null;
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Applied repair (${action}) to MEMORY.md`));
+      logger.info(chalk.green(`✓ Applied repair (${action}) to MEMORY.md`));
     }
 
     return { action, path: memoryPath };

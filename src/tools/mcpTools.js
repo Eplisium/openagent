@@ -18,7 +18,7 @@ import { createServer } from 'http';
 import { randomBytes, createHash } from 'crypto';
 import { readFile, writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
-import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 import { getUserOpenAgentDir } from '../paths.js';
 
 // ─── Token Storage ───────────────────────────────────────────────────────────
@@ -249,7 +249,7 @@ async function performPKCEFlow(authServer, clientInfo, scopes) {
       server.listen(port, 'localhost', () => {
         const boundPort = server.address().port;
         const redirectUri = `http://localhost:${boundPort}/callback`;
-        console.log(chalk.cyan('[MCP OAuth]') + ` Callback server listening on ${redirectUri}`);
+        logger.info(`[MCP OAuth] Callback server listening on ${redirectUri}`);
 
         // Build authorize URL AFTER we know which port we bound
         actualRedirectUri = redirectUri;
@@ -268,7 +268,7 @@ async function performPKCEFlow(authServer, clientInfo, scopes) {
                       process.platform === 'darwin' ? 'open' : 'xdg-open';
           exec(`${cmd} "${authorizeUrl.href}"`);
         }).catch(() => {
-          console.log(chalk.yellow('[MCP OAuth]') + ` Please open this URL in your browser:\n${authorizeUrl.href}`);
+          logger.warn(`[MCP OAuth] Please open this URL in your browser: ${authorizeUrl.href}`);
         });
       });
     }
@@ -277,7 +277,7 @@ async function performPKCEFlow(authServer, clientInfo, scopes) {
       if (err.code === 'EADDRINUSE') {
         portIndex++;
         if (portIndex < portsToTry.length) {
-          console.log(chalk.yellow('[MCP OAuth]') + ` Port ${portsToTry[portIndex - 1]} in use, trying port ${portsToTry[portIndex]}...`);
+          logger.warn(`[MCP OAuth] Port ${portsToTry[portIndex - 1]} in use, trying port ${portsToTry[portIndex]}...`);
           tryListen();
         } else {
           reject(new Error('All callback ports are in use. Please close other OAuth sessions and retry.'));
@@ -393,7 +393,7 @@ class MCPHttpClient extends EventEmitter {
         throw new Error('Token expired and no refresh capability');
       }
 
-      console.log(chalk.cyan('[MCP OAuth]') + ' Refreshing expired token...');
+      logger.info('[MCP OAuth] Refreshing expired token...');
       const newTokens = await refreshAccessToken(
         this.oauthMeta.authorization_server,
         this.clientInfo,
@@ -467,7 +467,7 @@ class MCPHttpClient extends EventEmitter {
 
     // Handle 401 — token may have been revoked
     if (response.status === 401 && this.refreshToken) {
-      console.log(chalk.yellow('[MCP OAuth]') + ' Got 401, attempting token refresh...');
+      logger.warn('[MCP OAuth] Got 401, attempting token refresh...');
       this.tokenExpiresAt = 0; // Force refresh
       await this.ensureValidToken();
 
@@ -578,7 +578,7 @@ class MCPStdioClient extends EventEmitter {
       });
 
       this.process.stderr.on('data', (data) => {
-        console.error(chalk.red('[MCP Stdio]'), data.toString());
+        logger.error('[MCP Stdio] ' + data.toString());
       });
 
       this.process.on('error', (error) => {
@@ -795,7 +795,7 @@ export function createMcpTools(_options = {}) {
             command = saved.command || command;
             args = saved.args || args;
             env = saved.env || env;
-            console.log(chalk.cyan('[MCP]') + ` Using saved config for "${name}"`);
+            logger.info(`[MCP] Using saved config for "${name}"`);
           } else {
             return { success: false, error: `No saved config for "${name}". Provide type, url/command, or use mcp_save_server first.` };
           }
@@ -826,26 +826,26 @@ export function createMcpTools(_options = {}) {
               tokenExpiresAt = saved.expires_at || (saved.saved_at + (saved.expires_in || 3600) * 1000);
               clientInfo = saved.client_info;
               oauthMeta = saved.oauth_meta;
-              console.log(chalk.cyan('[MCP]') + ' Using saved token');
+              logger.info('[MCP] Using saved token');
             }
           }
 
           // If still no token, try OAuth discovery
           if (!accessToken) {
-            console.log(chalk.cyan('[MCP]') + ' Checking for OAuth requirements...');
+            logger.info('[MCP] Checking for OAuth requirements...');
             oauthMeta = await discoverOAuth(url);
 
             if (oauthMeta) {
-              console.log(chalk.cyan('[MCP OAuth]') + ' Server requires authentication');
-              console.log(chalk.cyan('[MCP OAuth]') + ` Auth server: ${oauthMeta.authorization_server.issuer}`);
+              logger.info('[MCP OAuth] Server requires authentication');
+              logger.info(`[MCP OAuth] Auth server: ${oauthMeta.authorization_server.issuer}`);
 
               // Register client
-              console.log(chalk.cyan('[MCP OAuth]') + ' Registering client...');
+              logger.info('[MCP OAuth] Registering client...');
               clientInfo = await registerClient(oauthMeta.authorization_server);
-              console.log(chalk.cyan('[MCP OAuth]') + ` Client registered: ${clientInfo.client_id}`);
+              logger.info(`[MCP OAuth] Client registered: ${clientInfo.client_id}`);
 
               // Perform PKCE flow
-              console.log(chalk.cyan('[MCP OAuth]') + ' Opening browser for authentication...');
+              logger.info('[MCP OAuth] Opening browser for authentication...');
               const tokenResult = await performPKCEFlow(
                 oauthMeta.authorization_server,
                 clientInfo,
@@ -856,7 +856,7 @@ export function createMcpTools(_options = {}) {
               refreshToken = tokenResult.refresh_token;
               tokenExpiresAt = Date.now() + (tokenResult.expires_in || 3600) * 1000;
 
-              console.log(chalk.green('[MCP OAuth]') + ' Authentication successful!');
+              logger.info('[MCP OAuth] Authentication successful!');
 
               // Persist tokens
               await saveToken(url, {
@@ -892,7 +892,7 @@ export function createMcpTools(_options = {}) {
 
         mcpConnections.set(name, client);
 
-        console.log(chalk.green(`[MCP] Connected to ${name}`));
+        logger.info(`[MCP] Connected to ${name}`);
 
         // Auto-save server config for future reconnection
         try {
@@ -900,7 +900,7 @@ export function createMcpTools(_options = {}) {
           if (!servers[name]) {
             servers[name] = { type, url, command, args, env, auto_connect: false, saved_at: Date.now() };
             await saveServers(servers);
-            console.log(chalk.cyan('[MCP]') + ` Auto-saved server "${name}" for future sessions`);
+            logger.info(`[MCP] Auto-saved server "${name}" for future sessions`);
           }
         } catch { /* non-critical */ }
 
@@ -937,7 +937,7 @@ export function createMcpTools(_options = {}) {
     },
     async execute({ url }) {
       try {
-        console.log(chalk.cyan('[MCP OAuth]') + ` Discovering OAuth metadata for ${url}...`);
+        logger.info(`[MCP OAuth] Discovering OAuth metadata for ${url}...`);
         const oauthMeta = await discoverOAuth(url);
 
         if (!oauthMeta) {
@@ -947,15 +947,15 @@ export function createMcpTools(_options = {}) {
           };
         }
 
-        console.log(chalk.cyan('[MCP OAuth]') + ` Auth server: ${oauthMeta.authorization_server.issuer}`);
+        logger.info(`[MCP OAuth] Auth server: ${oauthMeta.authorization_server.issuer}`);
 
         // Register client
-        console.log(chalk.cyan('[MCP OAuth]') + ' Registering client...');
+        logger.info('[MCP OAuth] Registering client...');
         const clientInfo = await registerClient(oauthMeta.authorization_server);
-        console.log(chalk.cyan('[MCP OAuth]') + ` Client registered: ${clientInfo.client_id}`);
+        logger.info(`[MCP OAuth] Client registered: ${clientInfo.client_id}`);
 
         // Perform PKCE flow
-        console.log(chalk.cyan('[MCP OAuth]') + ' Opening browser for authentication...');
+        logger.info('[MCP OAuth] Opening browser for authentication...');
         const tokenResult = await performPKCEFlow(
           oauthMeta.authorization_server,
           clientInfo,
@@ -964,7 +964,7 @@ export function createMcpTools(_options = {}) {
 
         const tokenExpiresAt = Date.now() + (tokenResult.expires_in || 3600) * 1000;
 
-        console.log(chalk.green('[MCP OAuth]') + ' Authentication successful!');
+        logger.info('[MCP OAuth] Authentication successful!');
 
         // Persist tokens
         await saveToken(url, {
@@ -1109,7 +1109,7 @@ export function createMcpTools(_options = {}) {
 
         mcpConnections.delete(name);
 
-        console.log(chalk.yellow(`[MCP] Disconnected from ${name}`));
+        logger.info(`[MCP] Disconnected from ${name}`);
 
         return {
           success: true,
@@ -1209,7 +1209,7 @@ export function createMcpTools(_options = {}) {
         servers[name] = { type, url, command, args, env, auto_connect, saved_at: Date.now() };
         await saveServers(servers);
 
-        console.log(chalk.green(`[MCP] Saved server "${name}"`));
+        logger.info(`[MCP] Saved server "${name}"`);
 
         return {
           success: true,
@@ -1248,7 +1248,7 @@ export function createMcpTools(_options = {}) {
         delete servers[name];
         await saveServers(servers);
 
-        console.log(chalk.yellow(`[MCP] Removed saved server "${name}"`));
+        logger.info(`[MCP] Removed saved server "${name}"`);
 
         return {
           success: true,
@@ -1352,10 +1352,10 @@ export function createMcpTools(_options = {}) {
             }
 
             mcpConnections.set(name, client);
-            console.log(chalk.green(`[MCP] Connected to ${name}`));
+            logger.info(`[MCP] Connected to ${name}`);
             results.push({ name, status: 'connected', type: config.type });
           } catch (err) {
-            console.log(chalk.red(`[MCP] Failed to connect to ${name}: ${err.message}`));
+            logger.error(`[MCP] Failed to connect to ${name}: ${err.message}`);
             results.push({ name, status: 'failed', error: err.message });
           }
         }
@@ -1431,10 +1431,10 @@ export async function autoConnectServers() {
         }
 
         mcpConnections.set(name, client);
-        console.log(chalk.green(`[MCP] Auto-connected to ${name}`));
+        logger.info(`[MCP] Auto-connected to ${name}`);
         connected++;
       } catch (err) {
-        console.log(chalk.yellow(`[MCP] Auto-connect failed for ${name}: ${err.message}`));
+        logger.warn(`[MCP] Auto-connect failed for ${name}: ${err.message}`);
       }
     }
 

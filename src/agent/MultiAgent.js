@@ -11,6 +11,7 @@ import { createShellTools } from '../tools/shellTools.js';
 import { webTools } from '../tools/webTools.js';
 import { createGitTools } from '../tools/gitTools.js';
 import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 
 /**
  * Specialized agent roles
@@ -167,28 +168,28 @@ export class MultiAgent {
       startTime: Date.now(),
     };
     
-    console.log(chalk.cyan('\n🚀 Starting Multi-Agent Pipeline\n'));
+    logger.info(chalk.cyan('\n🚀 Starting Multi-Agent Pipeline\n'));
     
     // Step 1: Plan
-    console.log(chalk.yellow('📋 Step 1: Planning...'));
+    logger.info(chalk.yellow('📋 Step 1: Planning...'));
     const planner = this.getAgent('planner');
     const planResult = await planner.run(`Create a detailed plan for this task:\n\n${task}`);
     results.steps.push({ role: 'planner', result: planResult });
-    console.log(chalk.green(`✓ Plan created (${planResult.iterations} iterations)\n`));
+    logger.info(chalk.green(`✓ Plan created (${planResult.iterations} iterations)\n`));
     
     // Step 2: Execute (with coder)
-    console.log(chalk.yellow('💻 Step 2: Executing...'));
+    logger.info(chalk.yellow('💻 Step 2: Executing...'));
     const coder = this.getAgent('coder');
     const execResult = await coder.run(`Execute this plan:\n\n${planResult.response}\n\nOriginal task: ${task}`);
     results.steps.push({ role: 'coder', result: execResult });
-    console.log(chalk.green(`✓ Execution complete (${execResult.iterations} iterations)\n`));
+    logger.info(chalk.green(`✓ Execution complete (${execResult.iterations} iterations)\n`));
     
     // Step 3: Review
-    console.log(chalk.yellow('✅ Step 3: Reviewing...'));
+    logger.info(chalk.yellow('✅ Step 3: Reviewing...'));
     const reviewer = this.getAgent('reviewer');
     const reviewResult = await reviewer.run(`Review the work done for this task:\n\nOriginal task: ${task}\n\nPlan:\n${planResult.response}\n\nWork completed:\n${execResult.response}`);
     results.steps.push({ role: 'reviewer', result: reviewResult });
-    console.log(chalk.green(`✓ Review complete\n`));
+    logger.info(chalk.green(`✓ Review complete\n`));
     
     results.endTime = Date.now();
     results.duration = results.endTime - results.startTime;
@@ -207,20 +208,20 @@ export class MultiAgent {
       startTime: Date.now(),
     };
     
-    console.log(chalk.cyan(`\n🚀 Running ${aspects.length} agents in parallel\n`));
+    logger.info(chalk.cyan(`\n🚀 Running ${aspects.length} agents in parallel\n`));
     
     // Create agents for each aspect
     const promises = aspects.map(async (aspect, i) => {
       const role = aspect.role || 'coder';
       const agent = this.getAgent(role);
       
-      console.log(chalk.yellow(`🤖 Agent ${i + 1} (${role}): ${aspect.description}`));
+      logger.info(chalk.yellow(`🤖 Agent ${i + 1} (${role}): ${aspect.description}`));
       
       const result = await agent.run(
         `${aspect.description}\n\nContext: ${task}`
       );
       
-      console.log(chalk.green(`✓ Agent ${i + 1} complete`));
+      logger.info(chalk.green(`✓ Agent ${i + 1} complete`));
       
       return { aspect: aspect.description, role, result };
     });
@@ -247,7 +248,7 @@ export class MultiAgent {
       startTime: Date.now(),
     };
     
-    console.log(chalk.cyan(`\n🎭 Starting Agent Debate: ${topic}\n`));
+    logger.info(chalk.cyan(`\n🎭 Starting Agent Debate: ${topic}\n`));
     
     const debateModel = options.model || this.options.model;
     if (!debateModel) {
@@ -277,7 +278,7 @@ Be persuasive but honest. Address counterarguments.`,
     let conContext = '';
     
     for (let round = 1; round <= rounds; round++) {
-      console.log(chalk.yellow(`\n📢 Round ${round}`));
+      logger.info(chalk.yellow(`\n📢 Round ${round}`));
       
       // Pro argues
       const proPrompt = round === 1
@@ -286,13 +287,13 @@ Be persuasive but honest. Address counterarguments.`,
       
       const proResult = await pro.run(proPrompt);
       proContext = proResult.response;
-      console.log(chalk.green(`  ✓ Pro: ${proContext.substring(0, 100)}...`));
+      logger.info(chalk.green(`  ✓ Pro: ${proContext.substring(0, 100)}...`));
       
       // Con argues
       const conPrompt = `Respond to this argument:\n${proContext}\n\nArgue AGAINST: ${topic}`;
       const conResult = await con.run(conPrompt);
       conContext = conResult.response;
-      console.log(chalk.red(`  ✓ Con: ${conContext.substring(0, 100)}...`));
+      logger.info(chalk.red(`  ✓ Con: ${conContext.substring(0, 100)}...`));
       
       results.rounds.push({
         round,

@@ -11,6 +11,7 @@
  */
 
 import chalk from '../utils/chalk-compat.js';
+import { logger } from '../logger.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -84,13 +85,13 @@ export class RetrievalChecker {
 
     if (useDeep) {
       if (this.verbose) {
-        console.log(chalk.cyan('🔍 [RetrievalChecker] Running LLM deep check...'));
+        logger.info(chalk.cyan('🔍 [RetrievalChecker] Running LLM deep check...'));
       }
       return this.deepCheck(query, retrievedContent);
     }
 
     if (this.verbose) {
-      console.log(chalk.cyan('🔍 [RetrievalChecker] Running rule-based quick check...'));
+      logger.info(chalk.cyan('🔍 [RetrievalChecker] Running rule-based quick check...'));
     }
 
     const result = this.quickCheck(query, retrievedContent);
@@ -128,7 +129,7 @@ export class RetrievalChecker {
     const isPlaceholder = PLACEHOLDER_PHRASES.some(phrase => contentLower.includes(phrase));
     if (isPlaceholder) {
       if (this.verbose) {
-        console.log(chalk.yellow('⚠️  [RetrievalChecker] Placeholder content detected — score 0.0'));
+        logger.info(chalk.yellow('⚠️  [RetrievalChecker] Placeholder content detected — score 0.0'));
       }
       return {
         sufficient: false,
@@ -181,7 +182,7 @@ export class RetrievalChecker {
 
     if (this.verbose) {
       const icon = sufficient ? chalk.green('✅') : chalk.red('❌');
-      console.log(`${icon} [RetrievalChecker] Score: ${score.toFixed(2)} | Sufficient: ${sufficient}`);
+      logger.info(`${icon} [RetrievalChecker] Score: ${score.toFixed(2)} | Sufficient: ${sufficient}`);
     }
 
     return {
@@ -208,7 +209,7 @@ export class RetrievalChecker {
   async deepCheck(query, retrievedContent) {
     if (!this.llmCallFn) {
       if (this.verbose) {
-        console.log(chalk.yellow('⚠️  [RetrievalChecker] No llmCallFn provided — falling back to quickCheck'));
+        logger.info(chalk.yellow('⚠️  [RetrievalChecker] No llmCallFn provided — falling back to quickCheck'));
       }
       return { ...this.quickCheck(query, retrievedContent), refinedQuery: null };
     }
@@ -217,7 +218,7 @@ export class RetrievalChecker {
 
     try {
       if (this.verbose) {
-        console.log(chalk.cyan('🧠 [RetrievalChecker] Calling LLM for deep check...'));
+        logger.info(chalk.cyan('🧠 [RetrievalChecker] Calling LLM for deep check...'));
       }
 
       const rawResponse = await this.llmCallFn(prompt);
@@ -225,16 +226,16 @@ export class RetrievalChecker {
 
       if (this.verbose) {
         const icon = parsed.sufficient ? chalk.green('✅') : chalk.red('❌');
-        console.log(`${icon} [RetrievalChecker] LLM score: ${parsed.score} | Sufficient: ${parsed.sufficient}`);
+        logger.info(`${icon} [RetrievalChecker] LLM score: ${parsed.score} | Sufficient: ${parsed.sufficient}`);
         if (parsed.refinedQuery) {
-          console.log(chalk.blue(`🔄 Refined query: "${parsed.refinedQuery}"`));
+          logger.info(chalk.blue(`🔄 Refined query: "${parsed.refinedQuery}"`));
         }
       }
 
       return parsed;
     } catch (error) {
       if (this.verbose) {
-        console.log(chalk.red(`❌ [RetrievalChecker] LLM call failed: ${error.message} — falling back to quickCheck`));
+        logger.info(chalk.red(`❌ [RetrievalChecker] LLM call failed: ${error.message} — falling back to quickCheck`));
       }
       return { ...this.quickCheck(query, retrievedContent), refinedQuery: null };
     }
@@ -262,13 +263,13 @@ export class RetrievalChecker {
     let bestScore = -1;
 
     if (this.verbose) {
-      console.log(chalk.blue(`🔄 [RetrievalChecker] Starting iterative retrieval (max ${maxIterations} iterations)`));
-      console.log(chalk.blue(`   Original query: "${query}"`));
+      logger.info(chalk.blue(`🔄 [RetrievalChecker] Starting iterative retrieval (max ${maxIterations} iterations)`));
+      logger.info(chalk.blue(`   Original query: "${query}"`));
     }
 
     for (let i = 0; i < maxIterations; i++) {
       if (this.verbose) {
-        console.log(chalk.cyan(`\n🔍 [RetrievalChecker] Iteration ${i + 1}/${maxIterations}: "${currentQuery}"`));
+        logger.info(chalk.cyan(`\n🔍 [RetrievalChecker] Iteration ${i + 1}/${maxIterations}: "${currentQuery}"`));
       }
 
       // Retrieve content with the current query
@@ -277,7 +278,7 @@ export class RetrievalChecker {
         content = await retrieveFn(currentQuery);
       } catch (error) {
         if (this.verbose) {
-          console.log(chalk.red(`❌ [RetrievalChecker] retrieveFn failed on iteration ${i + 1}: ${error.message}`));
+          logger.info(chalk.red(`❌ [RetrievalChecker] retrieveFn failed on iteration ${i + 1}: ${error.message}`));
         }
         content = '';
       }
@@ -298,7 +299,7 @@ export class RetrievalChecker {
       }
 
       if (this.verbose) {
-        console.log(
+        logger.info(
           chalk.cyan(`   Score: ${check.score} | Sufficient: ${check.sufficient}`) +
           (check.refinedQuery ? chalk.blue(` | Next query: "${check.refinedQuery}"`) : '')
         );
@@ -307,7 +308,7 @@ export class RetrievalChecker {
       // Success — we have sufficient context
       if (check.sufficient) {
         if (this.verbose) {
-          console.log(chalk.green(`✅ [RetrievalChecker] Sufficient context found after ${i + 1} iteration(s)`));
+          logger.info(chalk.green(`✅ [RetrievalChecker] Sufficient context found after ${i + 1} iteration(s)`));
         }
         return { content, iterations: i + 1, history };
       }
@@ -318,7 +319,7 @@ export class RetrievalChecker {
       // Avoid infinite loops — stop if query hasn't changed
       if (nextQuery === currentQuery) {
         if (this.verbose) {
-          console.log(chalk.yellow('⚠️  [RetrievalChecker] Query unchanged — stopping early to avoid loop'));
+          logger.info(chalk.yellow('⚠️  [RetrievalChecker] Query unchanged — stopping early to avoid loop'));
         }
         break;
       }
@@ -327,7 +328,7 @@ export class RetrievalChecker {
     }
 
     if (this.verbose) {
-      console.log(chalk.yellow(`⚠️  [RetrievalChecker] Max iterations reached. Returning best result (score: ${bestScore.toFixed(3)})`));
+      logger.info(chalk.yellow(`⚠️  [RetrievalChecker] Max iterations reached. Returning best result (score: ${bestScore.toFixed(3)})`));
     }
 
     return { content: bestContent, iterations: history.length, history };

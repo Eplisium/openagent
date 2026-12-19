@@ -34,6 +34,7 @@ import { spawn } from 'child_process';
 import chalk from '../utils/chalk-compat.js';
 import { getUserSettingsPath } from '../permissions/settings.js';
 import { isProjectScopedPath } from '../permissions/trust.js';
+import { logger } from '../logger.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // 📋 Constants
@@ -219,7 +220,7 @@ export class HookManager {
         }
       } catch (err) {
         this.loadErrors.push(`hooks.json: ${err.message}`);
-        if (this.verbose) console.log(chalk.red(`✗ Failed to load hooks: ${err.message}`));
+        if (this.verbose) logger.info(chalk.red(`✗ Failed to load hooks: ${err.message}`));
       }
     }
 
@@ -246,7 +247,7 @@ export class HookManager {
 
     if (this.verbose) {
       const total = this.listHooks().length;
-      if (total > 0) console.log(chalk.green(`✓ Loaded ${total} hook(s)`));
+      if (total > 0) logger.info(chalk.green(`✓ Loaded ${total} hook(s)`));
     }
   }
 
@@ -467,7 +468,7 @@ export class HookManager {
       }
 
       if (outcome.blocked) {
-        if (this.verbose) console.log(chalk.red(`🪝 ${event} hook blocked: ${entry.command}`));
+        if (this.verbose) logger.info(chalk.red(`🪝 ${event} hook blocked: ${entry.command}`));
         break;
       }
     }
@@ -713,7 +714,7 @@ export class HookManager {
     await fs.writeJson(this.hooksFile, exampleConfig, { spaces: 2 });
 
     if (this.verbose) {
-      console.log(chalk.green(`✓ Created hooks config: ${this.hooksFile}`));
+      logger.info(chalk.green(`✓ Created hooks config: ${this.hooksFile}`));
     }
 
     return { created: true, path: this.hooksFile };
