@@ -4,6 +4,9 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ToolRegistry } from '../../src/tools/ToolRegistry.js';
+import { createMcpTools } from '../../src/tools/mcpTools.js';
+import { createA2ATools } from '../../src/tools/a2aTools.js';
+import { createAGUITools } from '../../src/tools/aguiTools.js';
 
 const mk = (name, category, description = `${name} tool`) => ({
   name,
@@ -123,5 +126,70 @@ describe('ToolRegistry session tool set', () => {
     await registry.execute('tool_search', { query: 'browser' });
     registry.resetActivatedTools();
     expect(names(registry.getSessionToolDefinitions())).not.toContain('browser_navigate');
+  });
+});
+
+describe('protocol tools (MCP, A2A, AG-UI) behind tool_search', () => {
+  const protocolNames = () => [...createMcpTools(), ...createA2ATools(), ...createAGUITools()].map(t => t.name);
+  let registry;
+  beforeEach(() => {
+    registry = bigRegistry();
+    registry.registerAll([...createMcpTools(), ...createA2ATools(), ...createAGUITools()]);
+  });
+
+  it('keeps web tools and the MCP tools for connected servers core, defers the rest', () => {
+    expect(names(registry.getSessionToolDefinitions())).toEqual([
+      'exec', 'fetch_url', 'git_status', 'mcp_call_tool', 'mcp_list_connections', 'mcp_list_tools',
+      'read_file', 'web_search', 'write_file', 'tool_search',
+    ]);
+
+    const core = protocolNames().filter(name => registry.isCoreTool(name));
+    expect(core.sort()).toEqual(['mcp_call_tool', 'mcp_list_connections', 'mcp_list_tools']);
+    const deferred = registry.getDeferredTools().map(t => t.name);
+    for (const name of protocolNames().filter(n => !core.includes(n))) {
+      expect(deferred).toContain(name);
+    }
+
+    const forCategories = names(registry.getToolDefinitionsForCategories(new Set()));
+    expect(forCategories).toEqual(expect.arrayContaining(['web_search', 'fetch_url', 'mcp_call_tool']));
+    expect(forCategories).not.toContain('mcp_connect');
+    expect(names(registry.getToolDefinitionsForCategories(new Set(['network'])))).toContain('mcp_connect');
+  });
+
+  it('lists the deferred protocol tools in the tool_search catalog', () => {
+    const search = registry.getSessionToolDefinitions().find(d => d.name === 'tool_search');
+    const network = search.description.split('\n').find(line => line.startsWith('network: '));
+    for (const name of ['mcp_connect', 'mcp_save_server', 'a2a_send_task', 'agui_emit']) {
+      expect(network).toContain(name);
+    }
+    expect(network).not.toContain('mcp_call_tool');
+    expect(network).not.toContain('web_search');
+  });
+
+  it('tool_search activates MCP management tools', async () => {
+    const result = await registry.execute('tool_search', { query: 'mcp connect' });
+    expect(result.success).toBe(true);
+    expect(result.activated).toContain('mcp_connect');
+    expect(names(registry.getSessionToolDefinitions())).toContain('mcp_connect');
+  });
+
+  it('MCP tools for already-connected servers run without activation', async () => {
+    const result = await registry.execute('mcp_list_connections', {});
+    expect(result).toMatchObject({ success: true, connections: [] });
+    expect(registry.activatedTools).toEqual([]);
+  });
+
+  it('directly calling a deferred protocol tool activates it', async () => {
+    const result = await registry.execute('a2a_get_status', {});
+    expect(result).toMatchObject({ success: true, running: false });
+    expect(registry.isToolActivated('a2a_get_status')).toBe(true);
+    expect(names(registry.getSessionToolDefinitions())).toContain('a2a_get_status');
+  });
+
+  it('allowNetwork=false still blocks deferred protocol tools', async () => {
+    registry.setPermissions({ allowNetwork: false });
+    const result = await registry.execute('a2a_get_status', {});
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Network access is disabled');
   });
 });

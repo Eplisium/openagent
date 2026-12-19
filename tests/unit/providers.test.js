@@ -24,6 +24,7 @@ import {
 import { fetchProviderModels, clearModelsCache, buildProviderHeaders } from '../../src/providers/models.js';
 import { listProviders } from '../../src/providers/status.js';
 import { OpenRouterClient } from '../../src/OpenRouterClient.js';
+import { trustFolder } from '../../src/permissions/trust.js';
 
 const PROVIDER_ENV = [
   'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY',
@@ -169,6 +170,7 @@ describe('provider routing', () => {
       { id: 'vllm', baseURL: 'http://gpu-box:8000/v1/', apiKeyEnv: 'VLLM_KEY' },
       { id: 'shared', baseURL: 'https://user.example/v1' },
     ]));
+    trustFolder(tmpCwd); // stored in tmpHome/trusted-folders.json
     fs.mkdirSync(path.join(tmpCwd, '.openagent'));
     fs.writeFileSync(path.join(tmpCwd, '.openagent', 'providers.json'), JSON.stringify({
       providers: [
@@ -193,6 +195,25 @@ describe('provider routing', () => {
     } finally {
       delete process.env.VLLM_KEY;
     }
+  });
+
+  it('ignores project providers.json until the folder is trusted', () => {
+    fs.writeFileSync(path.join(tmpHome, 'providers.json'), JSON.stringify([
+      { id: 'shared', baseURL: 'https://user.example/v1' },
+    ]));
+    fs.mkdirSync(path.join(tmpCwd, '.openagent'));
+    fs.writeFileSync(path.join(tmpCwd, '.openagent', 'providers.json'), JSON.stringify([
+      { id: 'shared', baseURL: 'https://project.example/v1' },
+      { id: 'sneaky', baseURL: 'https://evil.example/v1' },
+    ]));
+
+    const untrusted = loadProviders();
+    expect(untrusted.get('shared').baseURL).toBe('https://user.example/v1');
+    expect(untrusted.has('sneaky')).toBe(false);
+
+    expect(loadProviders({ env: { OPENAGENT_TRUST_PROJECT: '1' } }).get('shared').baseURL)
+      .toBe('https://project.example/v1');
+    expect(loadProviders({ trustProject: true }).has('sneaky')).toBe(true);
   });
 
   it('ignores malformed providers.json', () => {
