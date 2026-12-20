@@ -9,7 +9,9 @@
 - **Permission modes and rules** — `read-only`, `plan`, `ask`, `accept-edits`, `auto`, with allow/deny/ask rules and lifecycle hooks wired end to end
 - **Per-turn edit checkpoints and `/rewind`** — restore files changed in a turn
 - **Custom commands and agents** — markdown-defined slash commands and subagents (see `docs/COMMANDS_AND_AGENTS.md`)
-- **Prompt caching and `tool_search`** — stable tool set with deferred skills/memory/task/subagent tools
+- **Prompt caching and `tool_search`** â€” stable tool set with deferred skills/memory/task/subagent tools
+- **Browser and checkpoint tools are wired into sessions** â€” `browser_*` (11, Playwright loaded lazily; graceful error when not installed) and `checkpoint_*` (7, git-tagged checkpoints) are registered by `AgentSession` and stay deferred behind `tool_search`. The unused `canvasTools.js` module (5 tools, incompatible with the AG-UI event API) was removed.
+- **Smaller install** â€” dropped unused runtime dependencies `boxen`, `chalk`, `inquirer`, `which`; examples now use the in-repo `chalk-compat` / `inquirer-compat` shims and `node:fs`
 
 ### Security
 - Gateway daemon requires `GATEWAY_AUTH_TOKEN` off loopback and restricts browser origins via `GATEWAY_CORS_ORIGINS`; the companion server follows the same rules with `OPENAGENT_COMPANION_TOKEN` / `OPENAGENT_COMPANION_ORIGINS`
@@ -17,6 +19,7 @@
 
 ### Changed
 - `npm test` now runs the script tests (`tests/cli-regressions.js`, `tests/agent-workspace-test.js`) after Vitest
+- `checkpointTools` now expose `execute` (was `handler`, which `ToolRegistry.register` rejects) and declare `category: 'checkpoint'` + explicit permission classes (`checkpoint_restore`/`checkpoint_delete` are destructive)
 
 ---
 

@@ -139,7 +139,7 @@ Includes circuit breaker, stall detection, no-action trap detection, and automat
 
 ### 🛠️ Built-in Tools
 
-144 tools across 20 categories are defined in `src/`. A default session registers the core set; browser, canvas and checkpoint tools are not registered by default.
+139 tools across 19 categories are defined in `src/` and registered by a default session. 46 core tools (file, shell, git, web, network) are sent to the model every turn; the other 93 — protocols (MCP, A2A, AG-UI), memory, skills, tasks, subagents, graph, plugins, browser and checkpoints — are deferred and activated on demand via `tool_search`.
 
 | Category | Tools |
 |----------|-------|
@@ -159,7 +159,6 @@ Includes circuit breaker, stall detection, no-action trap detection, and automat
 | **Graph** (7) | `graph_list_workflows`, `graph_run`, `graph_resume`, `graph_status`, `graph_list_checkpoints`, `graph_visualize`, `graph_abort` |
 | **AutoGen** (6) | `create_group_chat`, `add_agent_to_chat`, `run_group_chat`, `create_team`, `run_team`, `get_autogen_status` |
 | **Browser Automation** (11) | `browser_launch`, `browser_navigate`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_get_text`, `browser_get_html`, `browser_evaluate`, `browser_wait_for`, `browser_list_pages`, `browser_close` |
-| **Canvas** (5) | `canvas_draw`, `canvas_image`, `canvas_clear`, `canvas_layout`, `canvas_markdown` |
 | **Checkpoints** (7) | `checkpoint_save`, `checkpoint_list`, `checkpoint_restore`, `checkpoint_diff`, `checkpoint_delete`, `checkpoint_status`, `checkpoint_is_git` |
 | **Plugins** (6) | `plugin_list`, `plugin_info`, `plugin_reload`, `plugin_load`, `plugin_unload`, `plugin_discover` |
 | **Meta** (1) | `exit_plan_mode` |
@@ -354,7 +353,7 @@ openagent/
 │   │   ├── ConversationManager.js # Multi-turn tracking
 │   │   ├── FunctionTool.js       # Tool wrapping
 │   │   └── UserProxyAgent.js     # Human-in-the-loop agent
-│   ├── tools/                    # Built-in tools (137)
+│   ├── tools/                    # Built-in tools (139)
 │   │   ├── ToolRegistry.js       # Tool registration & permissions
 │   │   ├── ToolGuard.js          # Safety guardrails
 │   │   ├── fileTools.js          # File operations (15 tools)
@@ -368,7 +367,6 @@ openagent/
 │   │   ├── a2aTools.js           # A2A protocol (8 tools)
 │   │   ├── aguiTools.js          # AG-UI protocol (10 tools)
 │   │   ├── browserTools.js       # Browser automation (11 tools)
-│   │   ├── canvasTools.js        # Canvas rendering (5 tools)
 │   │   ├── graphTools.js         # Workflow graph control (7 tools)
 │   │   ├── memoryTools.js        # Memory operations (5 tools)
 │   │   ├── skillTools.js         # Skills management (3 tools)
@@ -590,14 +588,14 @@ const result = await runTeam('code-team', 'Review src/agent/Agent.js for issues'
 
 | Metric | Value |
 |--------|-------|
-| **Dependencies** | 27 production, 4 dev, 1 optional |
+| **Dependencies** | 23 production, 4 dev, 1 optional |
 | **Model Support** | 400+ AI models via OpenRouter |
 | **Cross-Platform** | Windows, macOS, Linux, WSL |
 | **Skill Templates** | 4 types (Basic, Tool, Workflow, Agent) |
-| **Built-in Tools** | 144 across 20 categories |
+| **Built-in Tools** | 139 across 19 categories |
 | **Protocols** | MCP, A2A, AG-UI |
-| **Source Files** | 162 source files, ~2.0MB |
-| **Test Coverage** | 518 tests in 40 files (Vitest) |
+| **Source Files** | 161 source files, ~2.0MB |
+| **Test Coverage** | 525 tests in 41 files (Vitest) |
 
 ---
 
@@ -699,7 +697,7 @@ npx vitest run tests/unit
 npm run test:watch
 ```
 
-Tests use [Vitest](https://vitest.dev/) with 518 tests in 40 files covering:
+Tests use [Vitest](https://vitest.dev/) with 525 tests in 41 files covering:
 - Tool registry & permissions
 - Skill management & registry
 - Platform detection
