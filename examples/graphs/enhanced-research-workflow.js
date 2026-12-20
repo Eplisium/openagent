@@ -37,7 +37,7 @@ import { createAgentNode } from '../../src/graph/nodes/AgentNode.js';
 import { createPlanningNode } from '../../src/graph/nodes/PlanningNode.js';
 import { MemoryValidator } from '../../src/memory/MemoryValidator.js';
 import { RetrievalChecker } from '../../src/memory/RetrievalChecker.js';
-import fs from 'fs-extra';
+import fs from 'node:fs';
 import { START, END } from '../../src/graph/constants.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────

@@ -11,7 +11,7 @@
  */
 
 import { AgentSession, TaskManager } from '../src/index.js';
-import chalk from 'chalk';
+import chalk from '../src/utils/chalk-compat.js';
 
 // Example task: Build a simple REST API
 const TASK_DESCRIPTION = `

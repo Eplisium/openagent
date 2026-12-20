@@ -7,8 +7,8 @@
  * - Synthesis of parallel results
  */
 
-import chalk from 'chalk';
-import boxen from 'boxen';
+import chalk from '../src/utils/chalk-compat.js';
+import { printBox } from '../src/utils.js';
 import { Agent } from '../src/agent/Agent.js';
 import { SubagentManager, SUBAGENT_SPECIALIZATIONS } from '../src/agent/SubagentManager.js';
 import { ToolRegistry } from '../src/tools/ToolRegistry.js';
@@ -18,15 +18,15 @@ import { webTools } from '../src/tools/webTools.js';
 import { gitTools } from '../src/tools/gitTools.js';
 import { createSubagentTools } from '../src/tools/subagentTools.js';
 
-console.log(boxen(
+printBox(
   chalk.cyan.bold('🤝 Subagent Delegation Demo v3.2\n\n') +
   chalk.gray('This demo shows the enhanced subagent system:\n') +
   chalk.gray('• Clean visual separation between parent/subagent output\n') +
   chalk.gray('• Parallel execution with progress tracking\n') +
   chalk.gray('• Pipeline workflows (Plan → Code → Review)\n') +
   chalk.gray('• Result synthesis from parallel tasks'),
-  { padding: 1, borderStyle: 'round', borderColor: 'cyan' }
-));
+  'info'
+);
 
 // Create shared tool registry
 const toolRegistry = new ToolRegistry();
@@ -144,13 +144,13 @@ Report back what you found from all three tasks.`
     }
   }
 
-  console.log(boxen(
+  printBox(
     chalk.green('✨ Demo Complete!\n\n') +
     chalk.gray('The main agent successfully delegated tasks to subagents.\n') +
     chalk.gray('Subagents ran with clean visual separation and progress tracking.\n') +
     chalk.gray('New features: architect specialization, pipeline workflows, retry logic.'),
-    { padding: 1, borderStyle: 'round', borderColor: 'green' }
-  ));
+    'success'
+  );
 }
 
 // Run the demo

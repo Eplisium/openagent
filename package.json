@@ -72,8 +72,6 @@
     "@hono/node-server": "^1.19.17",
     "@inquirer/prompts": "^7.3.3",
     "@mozilla/readability": "^0.6.0",
-    "boxen": "^8.0.1",
-    "chalk": "^5.4.1",
     "cli-spinners": "^3.4.0",
     "cli-table3": "^0.6.5",
     "cross-spawn": "^7.0.3",
@@ -82,7 +80,6 @@
     "glob": "^10.4.5",
     "gradient-string": "^3.0.0",
     "hono": "^4.13.12",
-    "inquirer": "^12.3.0",
     "linkedom": "^0.18.14",
     "marked": "^15.0.12",
     "nanospinner": "^1.2.2",
@@ -93,7 +90,6 @@
     "turndown": "^7.2.4",
     "turndown-plugin-gfm": "^1.0.2",
     "undici": "^7.30.0",
-    "which": "^4.0.0",
     "wrap-ansi": "^9.0.2"
   },
   "devDependencies": {

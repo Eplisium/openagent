@@ -6,7 +6,7 @@
 import { Agent, AgentSession, MultiAgent } from '../src/index.js';
 import { createDefaultRegistry } from '../src/tools/index.js';
 import { MODELS } from '../src/config.js';
-import chalk from 'chalk';
+import chalk from '../src/utils/chalk-compat.js';
 
 async function runAgentDemo() {
   console.clear();

@@ -6,8 +6,8 @@
 import { OpenRouterClient } from '../src/OpenRouterClient.js';
 import { MODELS, MODEL_CATEGORIES } from '../src/config.js';
 import * as ui from '../src/utils.js';
-import inquirer from 'inquirer';
-import fs from 'fs-extra';
+import inquirer from '../src/utils/inquirer-compat.js';
+import fs from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -240,7 +240,7 @@ class InteractiveChat {
       messages: this.messages,
     };
     
-    await fs.writeJson(filepath, data, { spaces: 2 });
+    await fs.promises.writeFile(filepath, JSON.stringify(data, null, 2));
     ui.printSuccess(`Conversation saved to ${filename}`);
   }
 
@@ -306,8 +306,8 @@ class InteractiveChat {
 
   async loadHistory() {
     try {
-      if (await fs.pathExists(HISTORY_FILE)) {
-        const data = await fs.readJson(HISTORY_FILE);
+      if (fs.existsSync(HISTORY_FILE)) {
+        const data = JSON.parse(await fs.promises.readFile(HISTORY_FILE, 'utf-8'));
         // Could restore previous conversation here
       }
     } catch (e) {
@@ -322,7 +322,7 @@ class InteractiveChat {
         messageCount: this.messages.length,
         model: this.currentModel,
       };
-      await fs.writeJson(HISTORY_FILE, data);
+      await fs.promises.writeFile(HISTORY_FILE, JSON.stringify(data, null, 2));
     } catch (e) {
       // Ignore save errors
     }
