@@ -8,10 +8,22 @@
  */
 
 let playwright = null;
-try {
-  playwright = await import('playwright');
-} catch {
-  // Playwright not installed — tools will return helpful error messages
+let playwrightLoadAttempted = false;
+
+/**
+ * Load Playwright on first use (it is an optional dependency). Kept lazy so
+ * importing this module — which AgentSession does at startup — never pays for
+ * a failed module resolution when Playwright is not installed.
+ */
+async function loadPlaywright() {
+  if (playwrightLoadAttempted) return playwright;
+  playwrightLoadAttempted = true;
+  try {
+    playwright = await import('playwright');
+  } catch {
+    // Playwright not installed — tools will return helpful error messages
+  }
+  return playwright;
 }
 
 /** @type {import('playwright').Browser|null} */
@@ -23,10 +35,11 @@ let _pageIdCounter = 0;
 
 async function getBrowser() {
   if (!_browser) {
-    if (!playwright) {
+    const pw = await loadPlaywright();
+    if (!pw) {
       throw new Error('Browser tools require Playwright. Install with: npm install playwright && npx playwright install chromium');
     }
-    _browser = await playwright.chromium.launch({ headless: true });
+    _browser = await pw.chromium.launch({ headless: true });
   }
   return _browser;
 }

@@ -108,7 +108,7 @@ const CATEGORY_CLASSES = {
   graph: 'execute',
   autogen: 'execute',
   browser: 'execute',
-  canvas: 'write',
+  checkpoint: 'write',
   meta: 'read',
 };
 

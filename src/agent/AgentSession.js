@@ -35,6 +35,8 @@ import { logger } from '../logger.js';
 // are lazy-loaded inside each tool's execute().
 import { createA2ATools } from '../tools/a2aTools.js';
 import { createAGUITools } from '../tools/aguiTools.js';
+import { createBrowserTools } from '../tools/browserTools.js';
+import { createCheckpointTools } from '../tools/checkpointTools.js';
 // graphTools has zero imports (pure definitions) — kept static so tools register synchronously.
 import { createGraphTools } from '../tools/graphTools.js';
 // AutoGenBridge owns its tool schemas (registerTools) and its tools must be listed
@@ -203,6 +205,12 @@ export class AgentSession {
     this.toolRegistry.registerAll(createMcpTools({ baseDir: this.workingDir }));
     this.toolRegistry.registerAll(createA2ATools());
     this.toolRegistry.registerAll(createAGUITools());
+
+    // Browser automation (Playwright is optional — tools degrade with a helpful
+    // error when it is not installed) and git-native checkpoints. Both categories
+    // are non-core, so they stay deferred behind tool_search.
+    this.toolRegistry.registerAll(createBrowserTools());
+    this.toolRegistry.registerAll(createCheckpointTools({ workingDir: this.workingDir }));
 
     // Auto-connect saved MCP servers (non-blocking — never awaited by the constructor)
     autoConnectServers().then(({ connected, total }) => {
